@@ -60,7 +60,7 @@ At the operator (BMOP) level grid-fill takes one element buffer and three knobs:
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `edges` | edge set | (required) | The edges that delimit the fill. Treated as an undirected set: the operator runs edge-loop discovery over them and requires the result to be **exactly two open edge loops** (§3). These are the two *opposing* sides of the grid; the other two sides (the **rails**) are discovered automatically from the surrounding mesh, not taken from this set. |
+| `edges` | edge set | (required) | The edges that delimit the fill. Treated as an undirected set: the operator runs edge-loop discovery over them and requires that **exactly two open edge loops** are left (§3.1). These are the two *opposing* sides of the grid. The other two sides (the **rails**) are searched for in the mesh (§3.2). |
 | `mat_nr` | int | `0` | The material index of every face the operator creates, whatever its neighbours have (§7.3). |
 | `use_smooth` | bool | `false` | When set, every new face is smooth-shaded. When clear, a new face has the shading of the bordering face that it takes its data from, or is flat if there is none (§7.3). |
 | `use_interp_simple` | bool | `false` | Selects how the **interior** grid vertices are positioned (§5). When clear (default), positions come from a transform-based blend of the two side loops that follows their shape. When set, positions come from a simple bilinear weighting of the four boundary sides. Only affects interior-vertex *coordinates*, never topology. |
@@ -172,33 +172,78 @@ it changes the order of the edges round some vertices (§3.4c).
 
 ### 3.1 The two opposing side loops, and the two-open-loops gate
 
-The operator marks the input edges, then runs edge-loop discovery over the marked
-set — the same "follow each loop vertex's two loop edges around the cycle" walk
-that [`EDGELOOP_FILL.md`](EDGELOOP_FILL.md) §5 uses, except grid-fill expects the
-loops to be **open** (paths with two distinct endpoints) rather than closed.
+The operator marks the input edges and splits them into loops, each an open chain or a
+closed ring. The walk that does this is the one of
+[`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §3.2, with the same seeds, vertex order and treatment
+of a vertex where three or more input edges meet (a branch vertex). Its tags are the marks here.
+Four of its rules decide what grid fill gets:
 
-The result must be **exactly two** loops:
+- **Seeds.** The marked edges are taken in the order in which they are stored. Each one that
+  is still marked when its turn comes starts a loop.
+- **Order and direction.** The loops that are kept are in the order of their seeds. Bridge
+  loops reorders them later and grid fill does not: the first is side **A** and the second is
+  side **B**. The vertex list of a loop has first what the walk from the seed's second stored
+  end finds, in reverse, and then what the walk from its first stored end finds.
+- **Branches.** A walk that comes to a vertex with two or more ways on is discarded. The edges
+  that it crossed are used up. The ways on stay marked. So does the seed, also where an open
+  loop is kept. It cannot start another loop, but a later walk counts it and can cross it. Two
+  parallel input edges are two ways on for a walk that comes to them from a third edge. A walk
+  that starts with one of them passes over the other. If no third input edge meets either, they
+  give an open loop of two vertices.
+- **Short lists.** A walk does not start at a vertex that an earlier walk has listed. A loop
+  with fewer than two vertices is dropped.
 
-- **Not two loops → reject.** Zero, one, or three-plus discovered loops cannot
-  define a pair of opposing grid sides. (This is also where a single closed loop
-  lands when fed directly to the BMOP: it discovers as *one* loop, so the BMOP
-  rejects it — the single-loop split is the external prepare pass of §1.2.)
-- **Either loop closed → reject.** Both side loops must be open. A closed loop has
-  no endpoints to attach rails to, so the rectangular-grid assumption breaks; the
-  operator rejects rather than guessing.
+Without a branch vertex, the loops are all the chains and rings of the input. Side A is then
+the one with the input edge that is stored first. With one, neither side need have that edge.
+Take three chains of two edges that meet at `c`:
+
+```
+   a2 --- a1 --- c --- b1 --- b2
+                 |
+                 d1 --- d2
+```
+
+| Edges in storage order | Loops kept |
+|---|---|
+| `(c,a1) (a1,a2) (c,b1) (b1,b2) (c,d1) (d1,d2)` | `[b2, b1]`, `[d2, d1]` |
+| `(c,a1) (a1,a2) (c,b1) (b1,b2) (d1,d2) (c,d1)` | `[b2, b1]` |
+| `(a1,a2) (c,a1) (c,b1) (b1,b2) (d1,d2) (c,d1)` | `[b2, b1]`, `[d2, d1, c, b1]` |
+
+In each row the first seed is discarded at `c`. In the second row it is `c–a1`, which stays
+marked. The walk from `d1` then finds two ways on at `c`, and is discarded too. In the third row
+the first seed is `a1–a2`, and `c–a1` is used up. The only way on at `c` is the old seed `c–b1`.
+
+What is left must be **exactly two open** loops. Discarded and dropped loops are not counted and
+are no error, so an input with a branch is not rejected for the branch.
+
+- **Not two loops → reject.** None, one, or three or more cannot define a pair of opposing
+  sides. No input edge at all gives none. A single closed loop gives one; splitting it in two
+  is the prepare pass of §1.2.
+- **Either loop closed → reject.** A closed loop has no endpoints to attach rails to.
+
+The two sides can share one vertex, which is then an end of both
+([`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §3.4), as in the third row. Such a call gets past this
+step but makes nothing (§3.2).
 
 Hidden flags are not read here. A hidden edge or vertex in the input counts like a
 visible one, and a call that is rejected here leaves it hidden.
 
-Label the two open side loops **A** and **B**. Loop A's endpoints are
-`a_first` and `a_last`; loop B's are `b_first` and `b_last`. The side length
+The first and last vertex in side A's list are `a_first` and `a_last`, and those in side B's
+are `b_first` and `b_last`. The side length
 `cols` is A's vertex count (B is reconciled to the same count in §3.4).
+
+> **Test status.** `op_grid_fill_branches.rs` compares BMesh with a model of this section in
+> every scene, and then loopmesh with BMesh. The `grid_fill_branch_…` arms cover three and four
+> chains at a vertex, with each edge stored first and both ways round, and parallel input edges.
+> `grid_fill_ring_with_a_tail` covers a ring, and the `…_make_nothing` and `…_makes_nothing`
+> arms cover rejected inputs and sides that share an end. `grid_fill_branch_search` draws
+> random inputs with a branch.
 
 ### 3.2 Discovering the rails
 
-The two rails are the sides that connect A to B. They are **not** in the input
-edge set — the operator finds them by searching the mesh for a path of
-**wire-or-boundary** edges between A's and B's endpoints.
+The two rails are the sides that connect A to B. The operator finds them by searching the
+mesh for a path of **wire-or-boundary** edges between A's and B's endpoints. An input edge that
+is on neither side (§3.1) is an edge like any other here, and a rail can run along it.
 
 **What a rail can use.** An edge is usable if it is not hidden and has no face or one
 face. Whether its vertices or its face are hidden makes no difference.
@@ -206,7 +251,8 @@ face. Whether its vertices or its face are hidden makes no difference.
 **Hidden flags of the sides.** The operator hides every edge of both sides before the
 first search, so that no rail runs along a side. After the last search it makes them
 visible. It clears the flag, and does not restore it, so a side edge that was hidden is
-visible after the call. This also holds if no rail is found or the rails overlap (§3.3).
+visible after the call. This also holds if no rail is found or the rails overlap (§3.3). An
+input edge that is on neither side keeps its flag, unless it is parallel to a side edge (below).
 
 A side is a list of vertices here. For both passes, the edge between slot `i` and the
 slot before it is the one that `lookup(side[i], side[i-1])` finds, for `i` from 1 up, side
@@ -226,6 +272,12 @@ one of side B, the target. It works from both ends in turn, one level at a time:
 ```rust
 fn find_rail(mesh, start, target) -> Option<Vec<Vertex>> {
     let mut usable = the edges that are not hidden and have at most one face;
+    if start == target {
+        for edge in edges_round(start) {
+            if usable.contains(edge) { set_first_edge(edge.other(start), edge) }
+        }
+        return None;
+    }
     let mut reached_from = { start: Start, target: Target };
     let mut levels = { Start: [start], Target: [target] };
     loop {
@@ -264,6 +316,13 @@ The search stops at the first edge that joins the two halves, in the middle of a
 vertices already added to `next` keep their new first edge. If a level adds no vertex, the
 search fails at once, and the other end does not get another turn. The first edges that it
 set stay set in both cases, and whether or not the call fills.
+
+**From a vertex to itself.** If the two sides share an end (§3.1), one pairing (§3.3) joins that
+vertex to itself. If that search runs, it finds no rail, even if a ring of usable edges passes
+through the vertex. The search takes one step: each usable edge round the vertex becomes the
+first edge of the vertex at its other end. If several lead to the same vertex, the last of them
+stays its first edge. Then the search fails. In the other pairing both rails have the shared
+vertex, so they overlap if both are found. Either way the call makes nothing.
 
 **Equal routes.** The path is always a shortest one. Which of several it is depends on the
 order of the edges at both corners and on the way:
@@ -373,10 +432,12 @@ runs one of its edges twice, and a debug build of BMesh reports the face as inva
 > between equal routes that follows from them, and in which of two parallel edges on side
 > B stays hidden (§3.2).
 >
-> The arms for §3.2 are in `op_grid_fill_rails.rs`: `grid_fill_hidden_…` for the flags,
-> `grid_fill_equal_routes_…` and `grid_fill_shorter_route_over_edges_of_two_faces` for
-> the routes, and `grid_fill_parallel_edge_on_a_…` and
-> `grid_fill_parallel_edge_of_several_faces_on_a_rail` for the lookups.
+> For a search from a vertex to itself, see `grid_fill_sides_that_share_an_end_…` in
+> `op_grid_fill_branches.rs`. The other arms for §3.2 are in `op_grid_fill_rails.rs`:
+> `grid_fill_hidden_…` for the flags, `grid_fill_equal_routes_…` and
+> `grid_fill_shorter_route_over_edges_of_two_faces` for the routes, and
+> `grid_fill_parallel_edge_on_a_…` and `grid_fill_parallel_edge_of_several_faces_on_a_rail`
+> for the lookups.
 > `grid_fill_rail_through_a_side` covers a rail through a side.
 > `grid_fill_rail_search` compares random sheets with holes, wires and hidden elements.
 > Each run compares BMesh with a model of this section first.
@@ -795,9 +856,10 @@ Which physical corner is `grid[0][0]` — and therefore which end of a
 single-segment member is `m0` — is a **determinate function of how the two side
 loops are discovered**, fixed by quantities any implementation owns. The rule:
 
-> `grid[0][0] = a_first`, where `a_first` is the far terminus of the side loop that
-> contains the **lowest-indexed marked input edge**, reached by walking that loop
-> from the seed edge's **stored-first endpoint toward its stored-second endpoint**.
+> `grid[0][0] = a_first`, where `a_first` is the first vertex in the list of the first
+> loop that discovery keeps (§3.1). If the input has no branch vertex, this is the end of
+> the side with the **lowest-indexed marked input edge** that is reached by crossing that
+> edge from its **first stored endpoint to its second** and walking on.
 
 Three facts make this rule implementable from this guide alone, and together they
 show why it once *looked* arbitrary but is not:
@@ -809,19 +871,21 @@ show why it once *looked* arbitrary but is not:
   reversing or permuting it changes the output **not at all**. This is why
   the orientation looked like a free artifact from the call site — the one input a
   caller might perturb has no effect on the result.
-- **(ii) Loop A is the loop that owns the lowest-indexed marked edge.** Discovery
-  collects the marked edges in ascending mesh-edge-index order and seeds the first
-  loop from the lowest-indexed one. Building that loop *consumes* its edges, so the
-  lowest-indexed *remaining* marked edge then seeds loop B. Loop A — the loop
-  owning the global-lowest marked edge — is the one whose far terminus supplies the
-  origin corner.
+- **(ii) Loop A is the first loop that is kept.** Discovery takes its seeds from the marked
+  edges in ascending mesh-edge-index order, and the loops it keeps stay in the order of their
+  seeds. Without a branch vertex no loop is discarded, so loop A has the lowest-indexed marked
+  edge, and the lowest-indexed edge that is not in it seeds loop B. With one, the loop that the
+  lowest-indexed edge seeds can be discarded (§3.1). Loop A can then start from a later seed.
 - **(iii) The walk direction is the seed edge's stored endpoint order.** Every edge
   stores its two endpoints as an ordered pair `[first, second]`, fixed when the
-  edge is created — never a hash-, pointer-, or tag-array order. Loop A's discovery
-  walk crosses its seed edge in the direction `first → second`, and `a_first` is
-  the terminus reached at the *far* end of that walk. Swapping *only* the seed
-  edge's stored endpoint order flips `a_first` to the opposite terminus and mirrors
-  the entire grid — the decisive fact that makes (iii) the pinning quantity.
+  edge is created, never a hash-, pointer-, or tag-array order. The list starts with the
+  vertex that the walk from the seed's `second` endpoint reaches last. Without a branch vertex
+  this is the end of the chain on that side of the seed, and swapping *only* the seed
+  edge's stored endpoint order flips `a_first` to the other end and mirrors
+  the entire grid. With one, the walk from `second` adds nothing if an earlier walk has listed
+  that vertex. `a_first` is then the seed's `first` endpoint itself. In the first row of §3.1,
+  `(c,b1)` gives `[b2, b1]`, and `(b1,c)` would give `[b1, b2]`. Swapping the endpoints can also
+  change which loops are kept.
 
 On a free frame the discovery labelling is the only input that orients the
 lattice. It fixes four results together: the fan-apex corner (this section), the
@@ -1005,7 +1069,8 @@ others the order is as above, also in the same mesh.
 **The faces round each edge.** An edge also has a fixed order of its faces, from a first
 face on, the one at its radial entry
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5). A face that is put on
-an edge becomes the first, and the one that was first becomes the last. So `[a, b, c]` becomes `[f, b, c, a]`. Four steps change the order:
+an edge becomes the first, and the one that was first becomes the last. So `[a, b, c]`
+becomes `[f, b, c, a]`. Four steps change the order:
 
 1. **Split.** The faces of the member edge are put on both pieces one at a time, from the
    first on. `[a, b, c]` becomes `[c, a, b]` on each. Each further split of a piece does the
@@ -1089,9 +1154,9 @@ For such a group, only which faces there are between the two vertices is fixed.
 >
 > Both files compare the faces round every edge, and check BMesh against a model of this
 > section. The `DATA` and `ORDER` arms of `op_grid_fill_corner_data.rs`, its search and every
-> arm of `op_grid_fill_rails.rs` fail if loopmesh's order differs. Only the groups above that are not fixed are
-> left out. For them the faces between the two vertices are compared as a set, and each arm
-> prints how many there are. The `grid_fill_face_order_…` arms cover wires and parallel wires
+> arm of `op_grid_fill_rails.rs` that compares whole meshes fail if loopmesh's order differs.
+> Only the groups above that are not fixed are left out. For them the faces between the two
+> vertices are compared as a set, and each arm prints how many there are. The `grid_fill_face_order_…` arms cover wires and parallel wires
 > across the frame, for sides and for rails, side edges of several faces, a corner with two
 > scaffolds, and a wire at a vertex that an added one can outlive.
 > `grid_fill_parallel_edges_to_choose_from_at_the_collapse`,
@@ -1645,9 +1710,15 @@ from their neighbours.
 - **Single closed loop fed to the BMOP.** Discovered as one loop, so the
   two-open-loops gate rejects it (§3.1). The editor's single-loop convenience is
   the external prepare/halving pass of §1.2, not this operator.
-- **Wrong loop count.** Zero, one, or three-plus discovered loops → reject; the
+- **Wrong loop count.** Zero, one, or three-plus loops left after discovery → reject; the
   operator needs exactly two opposing sides.
-- **A discovered side loop is closed.** Rejected — a closed side has no endpoints
+- **Input that branches.** Not rejected as such. A walk that comes to a branch is discarded with
+  the edges it crossed, and the call goes on if two open loops are left (§3.1).
+- **Sides that share an end.** Nothing is made, but hidden side edges become visible and the
+  order of the edges round some vertices can change (§3.2).
+- **Parallel input edges.** A walk that comes to them finds a branch, and one that starts with
+  one of them leaves the other out (§3.1).
+- **A loop that is left is closed.** Rejected — a closed side has no endpoints
   for rails (§3.1).
 - **Two parallel loops with no connecting edges.** Rail discovery finds no
   wire/boundary path → reject ("not connected"). The two loops alone do not
@@ -1778,8 +1849,11 @@ Strong cases to cover (built on fixtures from
   cell — not the top. A bottom-cell triangle and a top-cell triangle are different
   meshes under the canonical form. An implementation whose collapse target depends on enumeration
   order rather than the lattice origin fails here intermittently.
-- **Rejection cases**: two parallel loops with no rails (not connected), a single
-  loop / wrong loop count, a closed loop, overlapping rails — assert nothing is
+- **Input that branches**: three and four chains at a vertex, a ring with a tail, and parallel
+  input edges, with each input edge stored first in turn and both ways round (§3.1). Include
+  sides that share an end, with parallel wires there (§3.2).
+- **Rejection cases**: two parallel loops with no rails (not connected), no input edge, one or
+  three open loops, a closed loop alone or with an open one, overlapping rails — assert nothing is
   created (§3, §8). Compare the hidden flags and the edges round each vertex too, since
   the search changes both.
 - **Rails**: hide a rail edge with and without a way round it, and hide everything but the
@@ -1794,7 +1868,8 @@ The A/B arms for topology, positions and rejected inputs are in
 `bmesh-compat-tests/tests/op_grid_fill.rs`. Those for corner data, face data, the
 flipped order and the order in storage are in `op_grid_fill_corner_data.rs` (§3.4b,
 §4.2, §7). Those for hidden elements, the choice of the rails, the edges round each vertex
-and the faces round each edge are in `op_grid_fill_rails.rs` (§3.2, §3.4c). Each arm in the
+and the faces round each edge are in `op_grid_fill_rails.rs` (§3.2, §3.4c). Those for the
+choice of the two sides are in `op_grid_fill_branches.rs` (§3.1). Each arm in the
 first file drives
 BMesh's `grid_fill` through the `bms_grid_fill` / `bms_grid_fill_out` FFI shims as
 the oracle and `LoopMesh::grid_fill` as the candidate, and asserts the two
