@@ -49,9 +49,9 @@ treat boundaries*.
 
 The output is the same shape as for any region-shaped operator: an element
 buffer of the *newly-created* wall faces (the ribbon between the original
-boundary and the inset boundary). Interior moved verts and edges of the
-shrunken region are not enumerated in the output, but they remain in place
-with the same identities as before the inset.
+boundary and the inset boundary). The buffer lists the walls in storage order.
+Interior moved verts and edges of the shrunken region are not enumerated in the
+output, but they remain in place with the same identities as before the inset.
 
 ---
 
@@ -224,13 +224,14 @@ predicate decides if the edge is a seam edge; if so, it:
   edge handle, and the seam loop.
 
 Otherwise it disables the tag bit on the edge and both endpoints and assigns
-the special index `-1` (meaning "not a seam edge"). Endpoint-clearing is
-done first per-edge and only re-enabled on edges that are seams; this is
-correct because the iteration order over the edges is irrelevant — an
-endpoint that touches *any* seam edge will be re-enabled by that edge's pass.
+the special index `-1` (meaning "not a seam edge"). A plain edge visited after a
+seam can clear the tag of an end they share. Phase two therefore tags both ends of
+every seam edge again, once it has separated the edge (§4.4).
 
-The result is a flat `SplitEdge[edge_count_in_seam]` array, plus per-edge
-indices that map an edge to its row in that array.
+The sweep visits the edges in storage order ([`../BMESH.md`](../BMESH.md) §3). The
+result is a `SplitEdge` array with one row per seam edge, in that order, and an index
+on each edge that gives its row. Seams are separated and walls are built in the order
+of the rows.
 
 ### 4.3 Edge tangent: the inward direction at a seam edge
 
@@ -284,10 +285,12 @@ There are two degenerate cases that the seam separation handles specially:
   separate is a no-op (`e_new == e_old`). The algorithm fabricates a fresh
   parallel edge between the same two endpoints — a *double edge*, in the
   language of [`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3 —
-  and stores it as `e_old`. The wall face built in phase five will use the
-  fabricated parallel edge as one side and the original as the other; the
-  shared-endpoint configuration is fixed up in phase three when the verts
-  are split.
+  and stores it as `e_old`. The fabricated edge keeps the original's stored
+  ends even if the seam loop runs from the second to the first. The loop can run that
+  way if, for example, another face made the edge and has since been deleted. The wall
+  face built in phase five will use the fabricated parallel edge as one side and the
+  original as the other; the shared-endpoint configuration is fixed up in phase three
+  when the verts are split.
 - *Non-manifold seam with multiple untagged radials.* The edge had radial
   three or more, one tagged, the rest untagged. Edge separate peels the
   tagged loop into `e_new`; `e_old` keeps the remaining untagged radial of
@@ -301,8 +304,10 @@ Once the seam separation is finished, *every seam edge has been turned into
 a pair* `(e_new, e_old)` of edges between the same endpoints, with all
 tagged-face loops on `e_new` and all untagged-face loops on `e_old`.
 
-On a shared seam `e_new` is the copy. On a mesh-boundary seam `e_old` is. §6.4 gives
-the flags of each.
+On a shared seam `e_new` is the copy. On a mesh-boundary seam `e_old` is. Each seam makes
+one copy, and the copies are made in `SplitEdge` order (§4.2), both kinds in one pass. All
+of them are made before any side edge of a wall (§6.1). Either kind has the original's
+stored ends, first and second. §6.4 gives the flags of each.
 
 ### 4.5 (Optional) customdata snapshot
 
@@ -968,6 +973,22 @@ has nothing for that seam, and its `e_new` and `e_old` stay as two parallel edge
 the same vertices, the inset face on one and the outside faces on the other. §5 gives a
 mesh for each case.
 
+The edges of a wall other than `e_new` and `e_old` are its *side edges*. Each joins the two
+copies of one end of the seam. They are the only edges a wall creates. Go round the wall's
+cycle, starting with the edge from the last vertex to the first, and create each missing
+side edge as you reach it. Its stored ends, the first and second endpoint that the edge
+keeps, follow the direction of the cycle:
+
+| Wall | Side edges, in the order created | Stored ends, first and second |
+|---|---|---|
+| quad | at `Q`, then at `P` | `Q_old`, `Q_new`, then `P_new`, `P_old` |
+| `P` splits | at `P` | `P_new`, `P_old` |
+| `Q` splits | at `Q` | `Q_old`, `Q_new` |
+
+Build the walls one at a time in `SplitEdge` order (§4.2). A new side edge takes the next
+slot by the rule in [`../BMESH.md`](../BMESH.md) §3. One that an earlier wall made keeps its
+slot and its stored ends, even if this wall runs along it the other way.
+
 A wall takes an existing edge between two of its vertices if there is one and creates it
 otherwise. Look the edge up by its two vertices as an unordered pair: which one is the
 moved copy for this wall, and which way the wall runs along the edge, do not count.
@@ -996,6 +1017,10 @@ they are declined and hold the fans together:
 
 The result has 10 vertices, 17 edges and 8 faces. A second edge X–Y would make 18 edges and
 leave each wall alone on its own, so the §6.3 merge between the two would not run.
+
+Both seams start at vertex 0. If `{0,1}` is stored first, its wall creates the side edge at 1
+and then X–Y, with X as the first stored end. The wall on `{0,2}` runs from Y to X. It
+creates only the side edge at 2.
 
 More than two walls can stand on one side edge. With an unselected face `[0,4,5]` added,
 `{0,5}` is a seam too, in a row with `{0,1}`. All three walls stand on X–Y, and the result
@@ -3539,7 +3564,7 @@ fn inset_region(mesh: &mut Mesh, params: InsetRegionParams) -> Vec<FaceRef> {
         apply_depth(mesh, &split_edges, &params);
     }
 
-    new_faces
+    in_storage_order(mesh, new_faces) // the order of faces.out (§1)
 }
 ```
 
@@ -3566,15 +3591,21 @@ primitives* (§8.7 of the radial-edge structure doc) plus element creation.
 
 ## 13. Equivalence and testing
 
-Two inset implementations are considered compatible if, for every
-operator-parameter tuple and every input mesh, the post-inset meshes are
-**isomorphic per [`MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
+Two inset implementations are compatible if, for every input mesh and every set of
+parameters, their results are isomorphic per
+[`MESH_COMPARISON.md`](../MESH_COMPARISON.md), with vertex positions equal to within a
+small tolerance.
 
-- vertex positions to within a small floating-point tolerance (the offset
-  solver uses different-but-equivalent arithmetic across implementations);
-- the *order* of newly-created wall faces in any output buffer (the wall
-  construction iterates over the seam-edge array, whose order is the
-  edge-iteration order of phase one).
+Inset also fixes four things that the isomorphism test does not see:
+
+- the storage order of the vertices, edges and faces;
+- the two stored ends of each edge, first and second;
+- the first corner of each wall and the way round it runs;
+- the order of `faces.out`, which is the storage order of the walls.
+
+For a region inset the rules are in §1, §4.2, §4.4, §5.4 and §6.1. For an individual inset they
+are in §10.4. Compare the two meshes slot by slot to test them, once on a mesh with freed
+slots.
 
 Strong A/B cases to cover:
 

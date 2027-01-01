@@ -7,7 +7,9 @@ operator implementations: when the operator references describe what an
 operation produces, "produces the same result as BMesh" means **isomorphic to**
 BMesh's result, not byte-for-byte identical. A compatible implementation is free
 to differ in storage order, element indices, and (within a tolerance) exact float
-values. It is **not** free to differ in everything the comparison happens to be
+values. An operator's guide can fix more than this comparison sees, such as storage
+order, and that rule then holds: [`operators/INSET.md`](operators/INSET.md) §13 is an
+example. An implementation is **not** free to differ in everything the comparison happens to be
 blind to: five ordering facts — the three cycle entry pointers, the order of a
 radial cycle, and each face's winding — are obliged to match even though a single
 isomorphism check cannot see them. See *The carve-out: cycle entries, radial
