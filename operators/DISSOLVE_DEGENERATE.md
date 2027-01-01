@@ -78,19 +78,17 @@ between two regular faces, the surgery is:
 ```
    before:                              after:
 
-   +-------+-------+                    +---------------+
-   |       |       |                    |               |
-   |  f_a  e  f_b  |        -->         |  f_a + f_b    |
-   |       |       |                    |   merged      |
-   +--v0---+---v1--+                    +-------v_m-----+
+   +------ v0 -----+                    +               +
+   |       |       |                    | \           / |
+   |  f_a  e  f_b  |        -->         | f_a  v_m  f_b |
+   |       |       |                    | /           \ |
+   +------ v1 -----+                    +               +
 
    |e| < dist; e sits between two       e gone; v0 and v1 merged into
    manifold faces.                      a single vert v_m at the
-                                        midpoint; the two faces now
-                                        share v_m as a corner of each
-                                        (or merge into one face if the
-                                        collapse exposed a degenerate
-                                        face on either side).
+                                        midpoint; each face has lost a
+                                        corner, and the two share only
+                                        v_m.
 ```
 
 The short edge is removed by the `collapse` BMOP (§5.2; full algorithm
@@ -99,19 +97,16 @@ flagged edges into one component and merges that component to a single
 survivor at its centroid — for a lone short edge this is exactly an
 edge-collapse to the midpoint (cf.
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.5).
-The two endpoints `v0` and `v1` are merged into one vert `v_m`. Faces
-on either side that **did not** have the collapsed edge as one of their
-edges keep their topology; faces on either side that **did** lose a
-corner — i.e. the merged vert now appears twice in their loop cycle —
-are collapsed away by the `collapse` operator's own degeneracy cleanup.
+The two endpoints `v0` and `v1` are merged into one vert `v_m`. A face
+that used the collapsed edge loses a corner, and is dropped if fewer than
+three are left.
 
 For an `n`-edge contiguous chain of sub-tolerance edges all in the
-input set, the §5 pass collapses each into the next, and the chain
-reduces to a single vert. The order in which the chain is collapsed is
-iteration order, but the *final* mesh is order-independent (modulo the
-canonical-comparison axes of [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md))
-because each pairwise collapse commutes with every other pairwise
-collapse on the same straight chain.
+input set, the whole chain is one component and reduces to a single
+vert in one step. The flood order of [`COLLAPSE.md`](COLLAPSE.md) §5.1
+decides which of its verts stays. That vert keeps its own vertex layers,
+and the choice can decide whether a face stays
+([`COLLAPSE.md`](COLLAPSE.md) §4.2).
 
 For a near-collinear ear loop — a face corner where the corner's two
 incident edges (the loop's previous edge around its face, and the loop's
@@ -125,9 +120,8 @@ the per-shape ear surgery.
 For an `n`-edge mesh, the per-element delta over the whole operator:
 
 - **−p verts** where `p` is the count of distinct endpoints that the
-  short-edge pass merged together (each pairwise collapse merges 2
-  verts into 1, but a chain of `k` short edges produces `k` collapses
-  and merges `k+1` verts down to 1, contributing `k` to `p`).
+  short-edge pass merged together, less one for each component (a chain
+  of `k` short edges merges `k+1` verts into 1, contributing `k` to `p`).
 - **−q edges** where `q` is the count of edges that ended up in the
   re-cleanup batch (the short edges from §5 plus the joining edges
   introduced by §6).
@@ -268,15 +262,14 @@ work for the loop-flag clear, which on a manifold mesh is also O(|E|)
 
 When the §5 pass flagged at least one edge, the operator invokes
 BMesh's `collapse` BMOP on the flagged subset. The `collapse` operator
-takes a set of edges and merges each edge's endpoints by killing one
-endpoint and rerouting all incident topology onto the other. The
-operator handles:
+takes a set of edges, groups them into connected components, and merges
+all the verts of each component onto one of them
+([`COLLAPSE.md`](COLLAPSE.md) §3). The operator handles:
 
-- **Chains of input edges.** When two flagged edges share an endpoint,
-  the collapse of one of them removes the shared vert; the
-  `collapse` operator handles this by re-resolving the endpoint of
-  every collapse against the current topology (a vert that was killed
-  by an earlier collapse is replaced by its merge target).
+- **Chains of input edges.** Flagged edges that share an endpoint are in
+  one component. The `collapse` operator maps every vert of the component
+  onto one survivor and merges them all at once
+  ([`COLLAPSE.md`](COLLAPSE.md) §5).
 - **Degenerate faces produced by the collapse.** When a face had a
   flagged edge as one of its corners, the collapse removes one of its
   loops; if that brings the face's corner count below 3, the face is
@@ -311,9 +304,9 @@ instead for three reasons:
   recalculation to a single pass after the whole operator completes,
   rather than the implicit refresh per pairwise collapse that the
   per-edge form would do.
-- **Chain handling.** The BMOP handles chains by re-resolving collapse
-  endpoints in iteration order; a hand-rolled per-edge loop would have
-  to do the same re-resolution explicitly.
+- **Chain handling.** The operator merges each connected run of flagged
+  edges in one step. A loop of single collapses would have to look up
+  again the ends of each edge whose neighbour it has already collapsed.
 - **Tool-flag locality.** The collapse-pending flag is set on the
   edges; the BMOP reads the flag set directly, avoiding a per-call
   parameter list of edge pointers (which would also have to be kept
@@ -544,15 +537,13 @@ Cases worth calling out because they're easy to get wrong:
   edges). The final mesh has the two triangles. Net delta:
   `−1 V, −1 E, 0 F`.
 
-- **A chain of two sub-tolerance edges in a row.** §5 collapses the
-  first edge; the second edge's far endpoint inherits the topology.
-  Then §5 (within the same batched `collapse` call) collapses the
-  second edge; the chain reduces to a single vert. The `collapse`
-  BMOP handles the re-resolution internally.
+- **A chain of two sub-tolerance edges in a row.** §5 flags both edges.
+  They are one component, and the batched `collapse` call merges its three
+  verts into one.
 
 - **A triangle whose all three edges are sub-tolerance.** §5 flags
-  all three; the batched `collapse` call collapses them in sequence,
-  killing the face when its corner count drops below 3. The final mesh
+  all three; the batched `collapse` call merges its three verts at once,
+  and the face is dropped. The final mesh
   has one vert where the triangle used to be. Net delta: `−2 V, −3 E,
   −1 F`.
 
@@ -743,10 +734,10 @@ The Euler-operator and higher-level-operator inventory the algorithm
 uses (per
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8):
 
-- **`collapse` operator** — the heart of both §5.3 and §7. Itself
-  composed of the edge-collapse Euler operator (JVKE, §8.5) and
-  degenerate-face cleanup. The batched form is used for the chain-aware
-  collapse.
+- **`collapse` operator** — the heart of both §5.3 and §7. It maps every
+  vert of each component onto one of them and hands the map to weld-verts
+  ([`WELD_VERTS.md`](WELD_VERTS.md)), which rewrites the edges and faces
+  and drops the degenerate faces.
 - **split-edge-make-vert (SEMV, §8.1)** — for the asymmetric ear cases
   §6.2.2 and §6.2.3 to equalise the corner's incident edge lengths
   before the face-split.
@@ -835,23 +826,21 @@ topology surgery cost on bare-bones meshes.
 Two dissolve-degenerate implementations are considered compatible if,
 for every (`edges`, `dist`) and every input mesh, the post-cleanup
 meshes are **isomorphic per
-[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
+[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** and each collapse keeps
+the same vert. What a comparison has to take into account:
 
-- **Collapse target choice.** Each per-edge collapse merges two verts
-  into one; both implementations must pick the same survivor. The
-  `collapse` BMOP reads the survivor off the top of its component-flood
-  stack — the first endpoint of the *last* edge it visits — so the
-  choice is flood-order-dependent, not index-based (see
-  [`COLLAPSE.md`](COLLAPSE.md) §4.2). The canonical comparison tolerates
-  either choice when positions are blended to the midpoint, since
-  survivor *position* is order-independent and only survivor *identity*
-  varies.
-- **Iteration order of the §5 marking pass.** The pass is whole-mesh
-  iteration over edges; two implementations that iterate the edge set
-  in a different order may produce intermediate flag-states with
-  different shapes, but the *final* mesh is order-independent (every
-  short edge gets flagged eventually, and the batched `collapse` call
-  is itself order-independent on the flagged set).
+- **Collapse target choice.** Each connected run of flagged edges merges
+  into one vert, and both implementations must keep the same one. It is the
+  first stored end of the last edge that the flood takes, in the order of
+  [`COLLAPSE.md`](COLLAPSE.md) §5.1. The canonical comparison does not see
+  which vert was kept when only positions are compared, because the survivor
+  moves to the centroid. The choice does show in the vert's own layers, and
+  it can decide whether a face stays ([`COLLAPSE.md`](COLLAPSE.md) §4.2).
+- **Iteration order of the §5 marking pass.** The pass only sets flags, so
+  its order has no effect: every short input edge is flagged before the
+  batched `collapse` call, which does not depend on the order in which the
+  flags were set. The `collapse` itself does depend on the order in which the
+  mesh stores its edges, and on the disk order at each vert.
 - **Iteration order of the §6 ear-clip walk.** The walk visits radial
   cycles in edge order, then loops within a radial cycle in cycle
   order. The walk's outcome depends on whether the per-corner surgery
@@ -882,11 +871,10 @@ dissolve-degenerate test file introduces):
   clean fixture.
 - **Two-quad strip with one short shared edge.** A two-quad fixture
   where the shared edge has been engineered to length 0.001, with
-  `dist = 0.01`. §5 collapses the shared edge; the two quads merge
-  into one face (or become two triangles sharing a vert, depending on
-  the collapse target). Pins the headline single-short-edge case.
+  `dist = 0.01`. §5 collapses the shared edge; the two quads become two
+  triangles sharing a vert, whichever end survives. Pins the headline single-short-edge case.
 - **Single triangle with all three edges short.** A triangle whose
-  edges are all below `dist`. §5 collapses all three in sequence; the
+  edges are all below `dist`. §5 merges its three verts at once; the
   triangle becomes a single vert. Pins the full-face collapse path.
 - **Single triangle with collinear verts, edges above `dist`.** A
   triangle whose three verts are exactly collinear but whose edge

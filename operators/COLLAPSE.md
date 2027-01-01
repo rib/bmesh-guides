@@ -145,9 +145,9 @@ Collapse runs four phases:
    *before* the topology surgery so the loops still exist to be blended.
 2. **Mark the input edges.** Flag every edge of the input set with
    a transient mark so the component flood (§5) can recognise them.
-3. **Per-component flood and survivor pick (§4, §5).** Iterate the
-   mesh edges. For each marked edge not yet consumed by an earlier
-   flood, walk its **vertex shell over marked edges** to gather the
+3. **Per-component flood and survivor pick (§4, §5).** Go through the
+   mesh's edges in storage order. For each marked edge not yet taken by an
+   earlier flood, walk its **vertex shell over marked edges** to gather the
    whole connected component: accumulate the sum of every endpoint
    position (counting each edge's two endpoints), pick the survivor, and
    add a `(source → survivor)` entry to a weld targetmap for every
@@ -174,7 +174,7 @@ These two rules are the entirety of collapse's per-component policy.
 ### 4.1 The centroid
 
 For a component, accumulate **each input edge's two endpoint positions**
-and divide by the count of endpoints accumulated. Note this is a sum
+and scale the sum by the count of endpoints accumulated. Note this is a sum
 over *edges' endpoints*, not over distinct verts: a vertex shared by two
 input edges in the component contributes its position **twice** (once
 per incident input edge). The centroid is therefore an
@@ -194,45 +194,68 @@ strongly.
    v1 (the shared, higher-valence vert) is weighted double.
 ```
 
+The last bits of the result depend on how it is computed. To match BMesh's, use
+single precision throughout:
+
+1. Start from zero. Take the edges in the order of the flood (§5.1), and for each
+   add the position of its first stored end, then that of its second.
+2. Round `1 / count` to single precision, and multiply each axis of the sum by it.
+   Dividing the sum by `count` can give another last bit unless `count` is a power
+   of two.
+
+For example, let the flood take `(a, b)`, `(a, d)` and `(b, c)`, each written with its
+first stored end first. The `x` coordinates are `a = -0.9`, `b = 0.8`, `c = 1.0` and
+`d = -0.6`. The sum times the rounded `1/6` is `0.033333354`. Dividing the same sum by 6
+gives `0.03333335`. Adding `(b, c)` before `(a, d)` gives `0.033333343` either way.
+
 Every vertex in the component is then moved to this centroid *before*
 the weld, so the survivor sits exactly there and the non-survivors
 (about to be deleted) are coincident with it at delete time.
 
 ### 4.2 The survivor
 
-The survivor is **the first endpoint of the *last* edge the component's
-flood yields**. The flood (§5) accumulates its component's edges onto a
-stack as it walks; once the whole component is gathered, the survivor is
-read from the edge on top of that stack — i.e. the most recently visited
-edge — taking the first of its two endpoints (in the same iteration
-order [`POINTMERGE.md`](POINTMERGE.md) §3 uses: "the first vert in the
-input set's iteration order", here applied to the last-visited edge's
-endpoint pair). Every other vertex in the component maps onto this
-survivor in the weld targetmap.
+The survivor is **the first stored end of the last edge that the flood takes**.
+§5.1 gives the order in which it takes them. Every other vertex of the component
+maps onto the survivor in the weld's targetmap. Vertex indices play no part, and
+neither does the order of the input set.
 
-> **Why "last", not "lower-indexed".** The survivor is *not* chosen by
-> vertex index — it is whichever endpoint the flood happens to reach
-> last. Earlier descriptions that called it "the lower-indexed vert" were
-> imprecise; the engine reads the survivor off the flood stack's top, so
-> its identity tracks the *flood order*, not the index ordering. Because
-> the survivor's position is forced to the centroid (below), index-based
-> phrasing happens to be harmless when only position is compared — but it
-> is wrong as a description of *identity*, which is what survivor choice
-> actually governs.
+The choice decides five things:
 
-The survivor's *position* is the centroid (§4.1), so survivor position
-is order-independent. The survivor's **identity** — which mesh handle
-persists, which per-vert customdata it keeps — depends
-on which edge the flood reaches last and which of that edge's two
-endpoints is taken first. This is an **order-dependent contract** in the
-same sense as [`POINTMERGE.md`](POINTMERGE.md) §3: a parity
-implementation must walk the input edges in the same order, and read the
-survivor off the same end of the walk, to keep the same survivor
-identity. Survivor *position* and the *topology* outcome are
-order-independent; survivor *identity* is not. See §9 for which axes are
-observable.
+- **Which vertex stays**, in its own storage slot and with its own vertex layers. The
+  weld blends no vertex data ([`../BMESH.md`](../BMESH.md) §10.4.5), so the layers of
+  the other vertices are lost.
+- **Which edges stay.** An edge between the survivor and a vertex in no component stays,
+  with its slot and its layers. At any other vertex of the component, such an edge is
+  deleted. Its place is taken by the edge that already joins the survivor to the outside
+  vertex, which keeps its own layers, or else by a new edge with a copy of the old one's
+  layers ([`WELD_VERTS.md`](WELD_VERTS.md) §5.1, §5.4). An edge between two components
+  stays only if both its ends are survivors.
+- **Which faces stay.** Look at the runs of neighbouring corners that a face has in the
+  component. One run shrinks to one corner, whichever vertex survives, and the face stays
+  if at least three corners are left. With two or more runs, separated by corners outside
+  the component, the survivor decides. If it is on the face, the weld first splits the face
+  between a source and the survivor ([`WELD_VERTS.md`](WELD_VERTS.md) §4.1), and each piece
+  with at least three corners left stays. If it is not, the merged face would visit the
+  survivor twice, and it is dropped. In every case a face that becomes a double of another
+  is dropped too ([`WELD_VERTS.md`](WELD_VERTS.md) §5.3).
+- **Which slot a face is in.** The weld also splits a face with one run if the survivor is in
+  the run and not next to every other corner of it. The piece that stays can then be the
+  new half, in another slot. Take `[a, b, c, q, r]` with `a`, `b` and `c` in the component. If
+  `a` survives, the face keeps its slot. If `c` does, the face itself is cut down to
+  `[a, b, c]` and dropped, and the new half `[c, q, r, a]` becomes `[c, q, r]`.
+- **The position's last bits**, through the order of the sum (§4.1).
 
-The survivor's header flags are order-independent too. The weld merges those
+Two collapses of one face show how the choice decides which faces stay. The face is `[a, p, q, c, r, s]`, and
+the component joins its corners `a` and `c` by edges off the face. Each edge is written
+with its first stored end first, and each vertex's disk holds its input edges in storage
+order:
+
+| Input edges, in storage order | Order taken | Survivor | What the face becomes |
+|---|---|---|---|
+| `(a, b)`, `(b, c)`, `(a, d)` | `(a, b)`, `(a, d)`, `(b, c)` | `b`, off the face | nothing: it is dropped |
+| `(b, c)`, `(a, c)`, `(b, d)` | `(b, c)`, `(b, d)`, `(a, c)` | `a`, on the face | two triangles, on `a, p, q` and `a, r, s` |
+
+The survivor's header flags do not depend on the choice. The weld merges those
 of every vertex in the component into it ([`WELD_VERTS.md`](WELD_VERTS.md)
 §3.2): it is hidden only if all of them were, and selected if any was.
 
@@ -287,16 +310,75 @@ Properties of the flood worth stating precisely:
 - **A branch is one component.** A vertex with three incident input
   edges floods all three branches into a single component; the result is
   one survivor, not one-per-branch.
-- **Each component is flooded once.** The mesh-edge iteration that seeds
-  floods skips edges already consumed by an earlier component's flood
-  (the per-vertex tag and the walker's own visited-set prevent
-  re-seeding), so each connected component is processed exactly once
-  regardless of which of its edges the outer iteration reaches first.
-- **Output is component-order-independent.** Two implementations that
-  seed components in a different order, or flood a component's edges in a
-  different order, produce the same final mesh (same survivors-by-
-  position, same centroids, same weld targetmap up to survivor-identity
-  within each component — see §9).
+- **Each component is flooded once.** An edge that a flood has taken seeds no
+  other, so a component is processed once however many input edges it has.
+
+### 5.1 The order of the walk
+
+The order is fixed by how the mesh is stored. The caller's list only sets marks, so the
+order of the input and an edge named twice change nothing.
+
+Two terms are used below. An edge's *first stored end* is the first of the two vertices it
+stores ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.2). A vertex's
+*disk order* starts at its disk anchor and follows the disk's `next` links (§6.1 and §6.5
+there).
+
+**Seeds.** Go through all the mesh's edges in storage order
+([`../BMESH.md`](../BMESH.md) §3, *Storage order*). Each marked edge that no flood has
+taken yet seeds the next component.
+
+**The walk.** It keeps a queue of edges, first in, first out:
+
+1. Go to the seed's first stored end. Queue every marked edge there, in the vertex's disk
+   order from its anchor. The seed is one of them, and not always the first.
+2. Take the edge at the front of the queue.
+3. At that edge's first stored end, queue every marked edge that has never been queued,
+   in disk order. Then do the same at its second stored end.
+4. Repeat steps 2 and 3 until the queue is empty. The edge taken last gives the survivor
+   (§4.2).
+
+An edge counts as seen when it is queued, not when it is taken. An edge that two queued
+edges both reach therefore keeps the place that the earlier one gave it. Two marked edges
+that join the same two vertices are queued one by one, and both count in the centroid (§4.1).
+
+*A branch.* The stored edges are `e0 = (h, x)`, `e1 = (h, y)`, `e2 = (h, z)` and
+`e3 = (x, w)`, first end first. All are marked, and `h`'s disk holds them in that order.
+
+| Step | New in the queue | Queue after it |
+|---|---|---|
+| start at `h` | `e0`, `e1`, `e2` | `e0 e1 e2` |
+| take `e0` | none at `h`, `e3` at `x` | `e1 e2 e3` |
+| take `e1`, then `e2` | none | `e3` |
+| take `e3` | none | empty |
+
+The survivor is `x`, the first end of `e3`.
+
+*A closed ring.* The stored edges are `e0 = (a, b)`, `e1 = (b, c)`, `e2 = (c, d)` and
+`e3 = (d, a)`. The disk of `a` is `e0 e3`, and that of `d` is `e2 e3`.
+
+| Step | New in the queue | Queue after it |
+|---|---|---|
+| start at `a` | `e0`, `e3` | `e0 e3` |
+| take `e0` | none at `a`, `e1` at `b` | `e3 e1` |
+| take `e3` | `e2` at `d`, none at `a` | `e1 e2` |
+| take `e1`, then `e2` | none | empty |
+
+The survivor is `c`, the first end of `e2`. The walk goes round both ways at once.
+
+*A seed that is not first.* Storage order and disk order differ once an edge has been
+deleted. A new edge takes the free slot, which can be before older edges, but goes to the
+end of its vertices' disks. Let the slots hold `(a, z)`, `(a, b)`, `(b, c)` and `(z, w)`,
+with `(a, z)` made last. It is the seed, but the disk of `a` is `(a, b)`, `(a, z)`. The
+walk takes `(a, b)`, `(a, z)`, `(b, c)`, `(z, w)`, and the survivor is `z`. A walk that
+took the seed first would end on `(b, c)` and keep `b`.
+
+### 5.2 Storage after the collapse
+
+No element that stays changes its slot. All making and freeing of elements is the weld's,
+and [`WELD_VERTS.md`](WELD_VERTS.md) §6.1 gives the slots. The order in which the pairs
+are entered into the map has no effect, because the weld goes through the mesh's elements
+in storage order. No key of the map is a value of it, so the rules there for chained maps
+do not apply.
 
 ---
 
@@ -741,12 +823,10 @@ Cases worth calling out because they are easy to get wrong:
   [`DISSOLVE_DEGENERATE.md`](DISSOLVE_DEGENERATE.md) §8's
   "self-intersecting after a collapse" note).
 
-- **A face two non-adjacent corners of which are in the same component.**
-  This is the non-adjacent self-merge the weld handles by pre-splitting
-  the face along the chord before merging
-  ([`WELD_VERTS.md`](WELD_VERTS.md) §4). Collapse inherits this
-  unchanged: a long-perimeter face that wraps around a collapsing
-  component is chorded first so it never becomes a self-touching face.
+- **A face with two or more separate runs of corners in the same component.**
+  If the survivor is one of the face's corners, the weld splits the face along
+  a chord before merging ([`WELD_VERTS.md`](WELD_VERTS.md) §4). Otherwise the
+  face is dropped. §4.2 has an example of each.
 
 - **`uvs = true` on a mesh with no interpolating loop layers.** The §6
   pass finds nothing to blend and returns immediately; the result is
@@ -779,17 +859,21 @@ fn collapse(mesh: &mut Mesh, params: CollapseParams) {
 
     let mut targetmap: Map<VertRef, VertRef> = Map::new();
 
+    // Every edge that any flood has queued. It lasts across seeds, so that a
+    // component already flooded yields nothing when another of its edges comes up.
+    let mut queued = EdgeSet::new();
+
     // Phase 3 (§4, §5) — per-component flood, centroid, survivor.
-    for e_seed in iter_all_edges(mesh) {
+    for e_seed in edges_in_storage_order(mesh) {
         if !is_input_marked(mesh, e_seed) {
             continue;
         }
-        // Flood e_seed's vertex shell across marked edges only, gathering the
-        // whole component and accumulating its edge-endpoint-weighted centroid.
+        // Flood e_seed's vertex shell across marked edges only, in the order of
+        // §5.1, gathering the whole component and summing its endpoints.
         let mut centroid = Vec3::ZERO;
         let mut endpoint_count = 0;
         let mut component_edges = Vec::new();
-        for e in vert_shell_walk_masked(mesh, endpoint0(e_seed), INPUT_MARK) {
+        for e in flood_in_order(mesh, endpoint0(e_seed), INPUT_MARK, &mut queued) {
             component_edges.push(e);
             centroid += position(mesh, endpoint0(e));
             centroid += position(mesh, endpoint1(e));
@@ -798,10 +882,9 @@ fn collapse(mesh: &mut Mesh, params: CollapseParams) {
         if component_edges.is_empty() {
             continue; // already consumed by an earlier component's flood
         }
-        centroid /= endpoint_count as f32;
+        centroid *= 1.0 / endpoint_count as f32; // §4.1: not a division
 
-        // §4.2 — survivor is the first endpoint of the LAST edge the flood
-        // yielded (the most recently visited edge in the component).
+        // §4.2 — the survivor is the first stored end of the edge taken last.
         let survivor = endpoint0(*component_edges.last().unwrap());
 
         // Snap every component vert to the centroid, and map each non-survivor
@@ -850,25 +933,23 @@ centroid.
 Collapse's observable output is a **mesh**, so two implementations are
 compatible iff, for every (`edges`, `uvs`) and input mesh, the
 post-operator meshes are **isomorphic** per
-[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md), modulo:
+[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md), and each component keeps the
+same vertex. What a comparison has to take into account:
 
-- **Survivor identity / handle reuse.** §4.2 keeps the first endpoint of
-  the *last* flooded edge as the survivor; an implementation that keeps a
-  different component vertex produces an isomorphic mesh with a different
-  handle and different surviving per-vert customdata. The canonical
-  comparison ignores handles and indices, so survivor *identity* is not
-  observable through topology + position alone. A survivor-identity pin
-  needs the canonical form to capture per-vert customdata (or an
-  explicit read-back). The topology and survivor *position* axes are the
-  primary contract and are always observable.
+- **Survivor identity.** The flood fixes which vertex stays (§4.2, §5.1). An
+  implementation that keeps another one leaves other vertex layers, and can leave
+  other faces, so the two meshes need not be isomorphic. The canonical comparison
+  ignores handles and indices. To test the survivor itself, compare storage slots,
+  or a vertex layer with a different value on each vertex.
 
-- **Component-flood order.** §5's flood may seed components and walk a
-  component's edges in different orders across implementations; the
-  final mesh is order-independent on the topology + position axes.
+- **Component-flood order.** It is part of the contract through the survivor. Two
+  orders that keep the same vertex give the same mesh, up to the last bits of the
+  centroid (§4.1).
 
 - **Centroid float tolerance.** The edge-endpoint-weighted centroid
   (§4.1) is a float average; two implementations agree within the
-  position-quantisation epsilon of the canonical comparison.
+  position-quantisation epsilon of the canonical comparison. With §4.1's order and
+  scaling they agree bit for bit.
 
 - **`uvs` per-loop blend.** The `uvs = true` blend (§6) is observable
   only when the test captures the per-loop customdata layer (UVs /
@@ -877,9 +958,10 @@ post-operator meshes are **isomorphic** per
   not the first pin — the topology outcome is identical with `uvs` on or
   off (§7).
 
-> **Canonical-form coverage caveat.** The strongest collapse pins are
-> topology + survivor position, both captured by the standard
-> [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md) canonical form. The
+> **Canonical-form coverage caveat.** The standard
+> [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md) canonical form captures
+> topology and the survivor's position. It does not show which vertex
+> survived, which needs the slot or layer check above. The
 > `uvs`-blend pin distinguishes "loops blended" from "loops copied
 > through" and needs the canonical form to capture the per-loop UV
 > layer (the harness's `*_with_layers` capture does this); without that
@@ -920,6 +1002,11 @@ Strong A/B cases to cover (building on
 - **Wire-edge collapse.** `wire_edge_pair`: a single wire edge with no
   incident face collapses its two endpoints to the midpoint, leaving one
   vert and no edges. Pins the radial-empty path (§7).
+
+- **The survivor by slot.** The branch, the ring and the seed that is not first from §5.1,
+  a chain with its seed in the middle, the two hexagons of §4.2, and a face with one run of
+  three corners whose survivor is off it. Give each vertex a layer value of its
+  own, and check which one is left.
 
 - **Empty input is a no-op.** Any fixture, empty input edge set: the
   mesh is unchanged. The lower-bound contrast that pins "the operator
