@@ -71,17 +71,17 @@ other.
 ```
    before, map { v_src -> v_tar }:        after:
 
-      a ---- v_tar                    a ---- v_tar
-             |                               |
-             | {v_tar, v_src}                |    the edge {v_tar, v_src}
-             |                          b ---/     collapsed to nothing (its
-      b -- v_src                              |    two endpoints became the
-       \                                 c --/     same vert) and was removed;
-        c                                          v_src is gone, and every
-                                                   other edge that touched
-                                                   v_src ({b, v_src},
-                                                   {c, v_src}) now touches
-                                                   v_tar.
+      a ---- v_tar                      a ---- v_tar
+               |                              / |
+               | {v_tar, v_src}              /  |
+               |                            /   |
+      b ---- v_src                         b    c
+               |
+               |                        v_src and the edge {v_tar, v_src}
+               c                        are gone. {b, v_src} has become
+                                        {b, v_tar}, and {c, v_src} has
+                                        become {c, v_tar}. {a, v_tar} is
+                                        unchanged.
 ```
 
 The edge `{v_tar, v_src}` had both its endpoints become `v_tar` after the
@@ -290,24 +290,39 @@ Each cut is one SFME call; the chord edges it creates are ordinary interior edge
 that the later edge pass will treat like any other.
 
 ```
-   A face whose corners 0 and 3 both weld onto the same target vert T
-   (0 -> T, 3 already = T), with 0 and 3 non-adjacent:
+   The target T is corner 3. The map is 0 -> T. Corners 0 and 3 are
+   not adjacent, and 0 is still a vertex of its own during the split:
 
         3=T --------- 2                3=T --------- 2
         /             |                / \           |
-       /              |     split      /   \  chord  |
-      4               |    ------->   4     \        |
-       \              |                \     \       |
-        \             |                 \     \      |
-         0=T -------- 1                  0=T -------- 1
+       /              |     split     /   \ chord    |
+      4               |    ------->  4     \         |
+        \             |                \    |        |
+          \           |                  \  |        |
+            \         |                    \|        |
+             0 ------ 1                     0 ------ 1
 
-   The chord 0-3 cuts the pentagon into a triangle (3,4,0) and a
-   quad (0,1,2,3). After the weld of 0 onto T (= 3):
-     - the triangle (3,4,0) becomes (T,4,T) — only 2 distinct corners,
-       so the face pass (§5.2) reaps it;
-     - the quad (0,1,2,3) becomes (T,1,2,T): the collapsed chord edge
-       drops out and it rebuilds to the triangle (T,1,2), with 3
-       distinct corners — so **one sub-face survives as a triangle**.
+   The chord 3-0 cuts the pentagon into a triangle (3,4,0) and a
+   quad (0,1,2,3). After the weld of 0 onto T:
+
+        T ---------- 2
+       / \           |      T-4     a wire
+      /    \         |      T-1-2   a face
+     4       \       |
+               \     |
+                 \   |
+                   \ |
+                     1
+
+     - the chord 3-0 collapses;
+     - the triangle (3,4,0) becomes (T,4,T). It has only 2 distinct
+       corners, so the face pass (§5.2) drops it;
+     - the quad (0,1,2,3) becomes (T,1,2,T). The collapsed chord drops
+       out, and the face is rebuilt as the triangle (T,1,2);
+     - the edge 0-1 becomes T-1, which is made in the edge pass (§5.1);
+     - the edge 4-0 would become 4-T, which is there already as the
+       side 3-4. It is reused, and 4-0 is deleted. The only face on
+       4-T was the dropped triangle, so 4-T stays as a wire.
    Without the pre-split the single pentagon would have tried to visit T
    twice across corners 0 and 3 — an invalid self-touching face — and
    §5.3's self-touch bail would have dropped the whole pentagon instead,
@@ -367,13 +382,21 @@ The steps:
 4. End if step 2 said so or no edge is stored further on. Otherwise go to the next slot, and
    to step 2.
 
-An implementation without chunks computes the room for step 2. Let `used` be one more than the
-highest edge slot ever used, counting slots that are free now. For a mesh made empty, the room
-is `used` rounded up to a multiple of 1638, and at least 1638. Step 2 therefore applies only
-when the slot is 1637, 3275 and so on, and no later slot has ever been used. Take `used` as it
-is when the walk comes to the slot, with the edges made so far. When the last edge of a mesh is
-deleted, the pool is back to one chunk, so count `used` from 0 again. This is for the room only:
-which slots are used next is a separate rule ([`../BMESH.md`](../BMESH.md) §3).
+An implementation without chunks computes the room for step 2, the number of slots in all chunks,
+as the largest of three numbers:
+
+- `used` rounded up to a multiple of 1638. `used` is one more than the highest edge slot ever used,
+  counting slots that are free now. Take it as it is when the walk comes to the slot, with the
+  edges made so far.
+- 1638 times the number of chunks that the edge pool started with. That number depends on the count
+  of edges that the mesh was made with ([`../BMESH.md`](../BMESH.md) §3, *Starting chunks*).
+- 1638.
+
+Step 2 therefore applies only when the slot is 1637, 3275 and so on, no later slot has ever been
+used, and the pool did not start with a further chunk. When the last edge of a mesh is deleted, or
+the whole mesh is cleared, the pool is back to one chunk. Count `used` from 0 again, and take the
+number of starting chunks as one. This is for the room only: which slots are used next is a
+separate rule ([`../BMESH.md`](../BMESH.md) §3).
 
 A new edge that has a source at its end has one of two fates:
 
@@ -417,6 +440,17 @@ the walk. `{x, b}` stays all the same: it has no source, so it needs no visit.
 no earlier edge has made a new one. `{x, v}` starts a new chunk, but the walk has already found
 that there is none (step 2). `{x, v}` is not visited and goes with `v`. If an edge handled
 earlier in the walk had started the chunk, the walk would go on into it and visit `{x, v}`.
+
+**The same edges in a mesh made with room.** Edges fill slots 0 to 1637. `{x, a}` is in slot 1637,
+and no other edge has a source at its end. `{x, v}` is made in slot 1638 in each case:
+
+| Mesh | Chunks before the weld | Walk after slot 1637 | At `x` after the weld |
+|---|---|---|---|
+| made empty, or with room for at most 1024 edges | 1 | ends | no edge |
+| made with room for 1025 edges | 2 | visits `{x, v}` and makes `{x, b}` in slot 1639 | `{x, b}` |
+
+If the edges fill slots 0 to 3275 instead, with `{x, a}` in slot 3275, the walk ends there with
+room for at most 2047 edges. It goes on with room for 2048, which is 3 chunks.
 
 A list of the edges taken before the pass, with each new edge added at its end, is not
 equivalent. It visits every new edge, and in the order they were made.
@@ -612,7 +646,7 @@ duplicate faces ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §6.3).
 ### 6.1 Storage slots
 
 These rules use the slot order of [`../BMESH.md`](../BMESH.md) §3, *Storage order*: a new
-element takes the slot freed last, or a new slot at the end when none is free. If the sweep
+element takes the slot freed last, or the first slot never used when none is free. If the sweep
 frees the last element of a kind whose pool has more than one chunk, the pool is reset, and the
 next elements of that kind take its slots from the first up.
 
@@ -874,7 +908,12 @@ fn weld_verts(mesh: &mut Mesh, params: WeldVertsParams) {
     loop {
         // Before the edge is handled: a chunk added while handling it is too late.
         // `used` is one more than the highest edge slot ever used, free ones included.
-        let room = used(mesh.edges).next_multiple_of(1638).max(1638); // §5.1.1
+        // `starting_chunks` is the number of chunks that the edge pool started with.
+        // After the last edge is deleted or the mesh is cleared, count them as 0 and 1.
+        let room = used(mesh.edges)
+            .next_multiple_of(1638)
+            .max(1638 * starting_chunks(mesh.edges))
+            .max(1638); // §5.1.1
         let is_last = slot + 1 == room;
         if let Some(e) = mesh.edges.live_at(slot) {
             repoint_edge(mesh, map, e);
