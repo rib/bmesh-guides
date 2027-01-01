@@ -21,12 +21,12 @@ this firewall already documents in full:
 The slogan is: **split = duplicate the closure, then delete the originals.**
 Everything subtle about split is inherited from those two halves; the only
 genuinely split-specific logic is (a) an optional pre-pass that widens what
-counts as "the originals to delete" (the `use_only_faces` flag, §4), and (b) a
-small fix-up of the boundary correspondence map after the source side is gone
-(§5). This document develops both and pins the element-count deltas and the
-edge-case taxonomy, but defers the closure walk, the customdata copy, the
-correspondence maps, and the delete contexts to the two underlying chapters
-rather than re-deriving them.
+counts as "the originals to delete" (the `use_only_faces` flag, §4), (b) a
+small fix-up of the boundary correspondence map before the source side is deleted
+(§5), and (c) moving the mesh's active face to its clone (§3.2). This document
+develops all three and gives the element-count deltas and the edge cases. The
+closure walk, the customdata copy, the correspondence maps and the delete
+contexts are in the two underlying chapters.
 
 ---
 
@@ -52,9 +52,10 @@ Note what split **drops** relative to duplicate: there is no `geom_orig.out`
 (the originals are about to be deleted, so echoing them back is pointless), and
 the full bidirectional `vert_map` / `edge_map` / `face_map` are **not** exposed
 as split outputs. The per-kind maps are still computed *internally* (duplicate
-produces them, and split reads `face_map` once — §3 — to keep the active face
-pointing at a live element after the source face is killed), but split only
-re-exposes the two filtered frontier maps a stitching consumer needs.
+produces them, and split reads `face_map` once, to move the active face to its
+clone, §3.2), but split only re-exposes the two filtered frontier maps a
+stitching consumer needs. A caller therefore gets no map from a source face to
+its clone.
 
 There is no separate "delete context" parameter. The original-removal context is
 fixed at the **faces** context (§4); `use_only_faces` is the only knob that
@@ -65,65 +66,55 @@ selecting a different context enum.
 
 ## 2. The structural picture
 
-For a selection of two adjacent quads `A` and `B` sharing edge `e` inside a
-larger grid, split tears `{A, B}` away from their neighbours along the
-selection's outer perimeter:
-
-The surrounding grid keeps its 3-column shape (now with a 2-cell hole where the
-selection used to be); the 2-quad clone `{A', B'}` is drawn displaced to the
-right purely to make it legible — it is in fact *coincident* with the hole (cf.
-[`DUPLICATE.md`](DUPLICATE.md) §2's offset convention).
+Take a grid of three columns and two rows, and select the two quads `A` and `B` at its
+upper right. They share the edge `e`. Split tears the pair away from `C`, `E` and `F`:
 
 ```
-   before (A, B selected inside a grid):     after split (A, B torn loose):
+   before                         after
 
-                                             surrounding grid       clone
-                                             (3 cols, hole)      (coincident,
-                                                                  drawn offset)
-   +----+----+----+                          +----+    +              +----+----+
-   |    | A  | B  |                           |    |                   | A' | B' |
-   +----+----+----+              =====>       +----+    +              +----+----+
-   |    |    |    |                            |    |    |    |
-   +----+----+----+                           +----+----+----+
+                                  the grid               the clone
+                                                         (drawn to the right)
+   +----+----+----+               +----+                 +----+-----+
+   | C  # A  e B  |               | C  #                 # A' e' B' |
+   +----+====+====+    =====>     +----+====+====+       +====+=====+
+   | D  | E  | F  |               | D  | E  | F  |
+   +----+----+----+               +----+----+----+
 
-   A, B share edge e with                     The grid is left with a 2-cell
-   the surrounding grid faces                 open hole; A', B' still share
-   along their outer perimeter                their own clone of e (interior
-                                              to the copy) but the seam where
-                                              A, B met the grid is now an open
-                                              boundary on both sides
+   #  =    the seam: the left side of A and the bottom sides of A and B
+   e       the edge between A and B
 ```
 
-The clone `{A', B'}` is a faithful disjoint copy (duplicate's contract): `A'`
-and `B'` still share *their* clone of the interior edge `e` (it was interior to
-the selection, copied once, radial-2 in the copy — [`DUPLICATE.md`](DUPLICATE.md)
-§3.4 / §6.1), but every edge on the selection's *outer* perimeter is now an open
-boundary edge on the clone, because the surrounding grid faces were not copied.
-On the original side, the surrounding grid keeps every edge it shared with an
-unselected face (the **faces**-context keep-alive, [`DELETE.md`](DELETE.md)
-§4.2), so the grid is left with an open boundary exactly where the selection
-used to weld onto it.
+The clone is drawn beside the grid only to make it legible. Duplicate copies positions and
+moves nothing ([`DUPLICATE.md`](DUPLICATE.md) §2), so `A'` and `B'` lie exactly where `A` and
+`B` were and fill the notch. Each seam edge and each of the four vertices along the seam is
+now in the mesh twice, at the same place.
 
-The net effect is a *seam*: a curve that was one set of edges (shared between
-selection and surroundings) becomes **two** coincident sets — one on the clone,
-one on the surroundings — no longer welded. That seam is precisely what
-`boundary_map.out` enumerates (§5).
+The seven edges of `A` and `B` fall into three groups:
 
-For an **isolated** selection (no shared boundary with anything unselected — e.g.
-the whole connected component, or a free-floating patch), split is observably a
-**no-op on topology**: duplicate makes a coincident copy, then delete removes the
-original, and the mesh is left with a single copy in the same place. The element
-*identities* change (every element is a fresh clone) but the canonical form is
-unchanged. This is the degenerate case worth keeping in mind: split only
-*observably* does something when the selection has a boundary shared with
-unselected geometry.
+- **The seam.** The left side of `A` and the bottom sides of `A` and `B` are shared with `C`,
+  `E` and `F`, which are not selected. Those faces keep the originals
+  ([`DELETE.md`](DELETE.md) §4.2), and the clone has its own copies. Each of these edges had
+  two faces. Now the original and the copy have one each, so both are boundary edges.
+- **The open side.** The top sides of `A` and `B` and the right side of `B` have no other
+  face. Their originals are deleted, and the copies take their place.
+- **The edge `e`.** Only `A` and `B` use it. Its original is deleted, and its single copy `e'`
+  joins `A'` to `B'` ([`DUPLICATE.md`](DUPLICATE.md) §3.3).
+
+The four quads that remain form an L around a notch of two cells, open at the top and the
+right. `boundary_map.out` lists the first two groups and tells them apart (§5). `e` is not in
+it.
+
+A selection is **isolated** if nothing outside it uses its edges or vertices and the ends of
+its wires are named or are corners of selected faces (§6), for example a whole component with
+every element named. By default, splitting one leaves the topology as it was: the clone
+replaces the original at the same place, and only the element identities change.
 
 ---
 
 ## 3. The algorithm
 
-Split runs three steps. Two of them are whole operators documented elsewhere;
-the third is the active-face fix-up.
+Split runs three steps. Steps 1 and 3 are whole operators documented elsewhere.
+Step 2 moves the active face.
 
 ### 3.1 Step 1 — duplicate the closure
 
@@ -142,14 +133,18 @@ the coincident clone. The originals are still flagged as the input selection.
 
 ### 3.2 Step 2 — keep the active face pointing at a survivor
 
-A mesh tracks an "active face" (a UI/selection-model pointer). If the active
-face is in the selection, it is about to be deleted in step 3, leaving the
-pointer dangling. Split consults duplicate's `face_map` (the forward
-`source → clone` direction) to find the active face's clone and re-points the
-active face at it, so the active face survives the tear as the clone of the one
-that was active before. This reads `face_map` once; it changes no topology and is
-invisible to a topology-only canonical comparison. It is the *only* reason split
-needs the full `face_map` that it does not otherwise re-expose (§1).
+If the mesh's active face ([`../BMESH_API.md`](../BMESH_API.md) §9) is in `geom`, split makes
+its clone the active face. It looks the clone up in duplicate's `face_map`, in the direction
+`source → clone`, after step 1 and before the delete. Without this step the mesh would end with
+no active face, because deleting the active face clears it. An active face that is not in `geom`
+has no clone and stays active.
+
+The selection history is not carried over. Split runs duplicate with `use_select_history`
+clear, so a deleted original leaves the history and its clone does not enter it.
+
+The step makes, deletes and reorders nothing, and no operator reads the active face to decide
+its result. An implementation without an active face can leave the step out. Split uses
+`face_map` for nothing else.
 
 ### 3.3 Step 3 — delete the originals (faces context)
 
@@ -321,18 +316,23 @@ for (source_edge, clone_edge) in dupe.boundary_map.iter() {
 }
 ```
 
-So `boundary_map.out` has two kinds of entry after split:
+So `boundary_map.out` has two kinds of entry after split. In the example of §2 it has six
+entries, three of each kind:
 
 - **Surviving-source frontier edge** (used by an unselected face, kept by
   the keep-alive): `source_edge → clone_edge`. This includes a named edge that
   only unselected faces use. The consumer can find both sides
   of the seam — the survivor on the surrounding mesh and the clone on the torn
-  piece.
+  piece. In §2 these are the left side of `A` and the bottom sides of `A` and `B`.
 - **Deleted-source frontier edge** (used by no unselected face, freed by the
   delete): `clone_edge → clone_edge`, a self-map. This includes a named wire edge,
   even one that hangs from a face. The source side of the seam no longer exists (there was no unselected face to keep it), so the map points
   at the clone for both, and the consumer detects "the original is gone" by the
-  key equalling the value.
+  key equalling the value. In §2 these are the top sides of `A` and `B` and the right side
+  of `B`.
+
+An edge between two selected faces, such as `e` in §2, is not in the map at all
+([`DUPLICATE.md`](DUPLICATE.md) §6.1).
 
 `use_only_faces` does not change which edges are of which kind. It does delete the
 clone of a wire edge as well (§4). The couple of a named wire edge is still there,
@@ -389,70 +389,63 @@ many clones (it is purely additive — [`DUPLICATE.md`](DUPLICATE.md) §2):
 after duplicate:   +Vc verts, +Ec edges, +Fc faces   (the clone)
 ```
 
-The delete then removes the originals under the **faces** context. Partition the
-selection's boundary the same way [`DELETE.md`](DELETE.md) §10 does:
+The delete then removes originals (§3.3):
 
-- All `Fc` selected faces are deleted.
-- A selected edge is deleted iff it is **solely owned** by the selection — every
-  face on its radial cycle was selected. A **named wire edge** (no faces at all)
-  qualifies vacuously and is deleted under **either** flag setting (the whole
-  named buffer is flagged — §3.3); `use_only_faces` does not change this. Call
-  that count `Ed`. The shared boundary edges (`Ec − Ed`, each still on a
-  surviving unselected face) are **kept**.
-- A **named** selected vert is deleted under either setting, unless an edge that
-  stays uses it (§3.3). An **unnamed endpoint** of a torn wire edge is the subtle case: under
-  the default it is **kept** (orphaned, doubled with its clone — the faces
-  cascade never flags it), and only under `use_only_faces` is it swept by the §4
-  pass (b). Call the total deleted-vert count `Vd`. The other `Vc − Vd` verts are
-  kept: those that a surviving edge uses, wire or not, and by default the unnamed
-  endpoints of named wires that no named face uses.
+- All `Fc` selected faces.
+- `Ed` edges of the closure: those that no unselected face uses. A named wire edge has no face,
+  so it counts. `use_only_faces` does not change `Ed`.
+- `Vd` verts of the closure. A vert is kept if a surviving edge uses it, even if the vert is named.
+  By default, so is the end of a named wire if it is neither named nor a corner of a selected
+  face. Every other vert of the closure is deleted. With `use_only_faces` set, only the verts
+  that a surviving edge uses are kept.
 
-So the original-side delta is `−Fc faces, −Ed edges, −Vd verts`, and — adding the
-duplicate's `+Vc / +Ec / +Fc` clone — the overall split delta is:
+By default nothing else is deleted:
 
 ```
-net change:   +(Vc − Vd) verts,  +(Ec − Ed) edges,  +0 faces
-              (clone added, originals removed unless something keeps them)
+by default:   +(Vc − Vd) verts,  +(Ec − Ed) edges,  +0 faces
 ```
 
-With `use_only_faces` set, subtract also the clone's own wire edges and loose verts, and the
-wires and loose verts outside the closure (§4). The clone's loose verts here include the
-endpoints of its wires that no clone face uses.
+With `use_only_faces` set, the delete also takes loose parts that are not originals of the
+closure (§4):
 
-Note the **face** term: every selected face is deleted on the original side and
-exactly one clone face replaces it, so the net face change is always `+Fc − Fc =
-0`. Split never changes the face count (it only re-identifies which face objects
-exist) — a fact the `Fixture::grid_3x3_faces` interior-tear scaffold confirms
-against the BMesh oracle (face count unchanged at 9). Only verts and edges shift,
-and by default only by the originals that are kept.
+- `Vs` verts and `Es` edges of the clone: its wire edges, and the verts that no clone face
+  uses.
+- `Vo` verts and `Eo` edges outside the closure: the other wire edges of the mesh, its other
+  loose verts, and the verts that only those wires use.
 
-Two limiting cases make this concrete:
+```
+use_only_faces:   +(Vc − Vd − Vs − Vo) verts,  +(Ec − Ed − Es − Eo) edges,  +0 faces
+```
 
-- **Fully isolated selection.** No unselected face uses an edge of the closure, no
-  surviving wire hangs from one of its verts, and every wire endpoint that is not a
-  corner of a named face is itself named. Then `Ed = Ec` and `Vd = Vc`, and by default
-  the net change is `+0 V, +0 E, +0 F`: split is a
-  topological no-op (the clone exactly replaces the deleted original in the same
-  place; only identities change). §2.
+One clone face replaces each selected face, so the number of faces never changes.
 
-- **Interior selection** (every boundary edge shared with an unselected face — a
-  patch torn from the middle of a larger mesh). No boundary edge or vert is
-  solely owned, so `Ed = 0` everywhere except the selection's *internal* edges
-  (which are interior to the selection, hence solely owned, hence deleted on the
-  original side but those don't touch the surroundings). Concretely the net
-  change adds the clone's full boundary as new geometry while leaving the
-  surrounding mesh with an open seam — the surroundings lose nothing (no
-  surrounding face is touched) but the selection's own original faces and
-  solely-owned interior are removed and replaced by the disjoint clone.
+| Mesh and selection | `use_only_faces` | `Vc`, `Ec` | `Vd`, `Ed` | `Vs`, `Es` | Change in verts, edges, faces |
+|---|---|---|---|---|---|
+| The centre quad of a 3×3 grid of quads | clear | 4, 4 | 0, 0 | — | +4, +4, 0 |
+| The two quads of §2 | clear | 6, 7 | 2, 4 | — | +4, +3, 0 |
+| A quad, a separate wire and a loose vert, all three named | clear | 7, 5 | 5, 5 | — | +2, 0, 0 |
+| The same | set | 7, 5 | 7, 5 | 3, 1 | −3, −1, 0 |
 
-For a single quad torn from the interior of a grid (all four perimeter edges
-shared): `Vc = 4, Ec = 4, Fc = 1`; none of the four perimeter edges is solely
-owned (each borders a surrounding face), so `Ed = 0, Vd = 0`. Net:
-`+4 V, +4 E, +0 F` — the clone quad is added whole (its four new verts and four
-new boundary edges), the original quad's face is removed (offsetting the clone
-face, so face count holds) but its four shared edges and corners are kept (now
-bordering the grid's new open boundary), and the grid is left with a quad-shaped
-hole that the clone sits coincident inside.
+- **The centre quad.** An unselected quad uses each of its four edges, so all four edges and
+  corners stay. Only the original face is deleted.
+- **The two quads of §2.** `e` and the three edges of the open side are deleted, with the two
+  top verts that only `A` and `B` use.
+- **The third case.** The quad's corners, the loose vert and all five edges are deleted. The two
+  ends of the wire are not named, so their originals stay beside their clones.
+- **The fourth case.** The ends of the wire are deleted too, so all seven original verts go.
+  The clone then loses its wire, both ends of it and its loose vert. Only the cloned quad is
+  left. No element of this mesh lies outside the closure, so `Vo` and `Eo` are 0.
+
+The default changes nothing in the counts when `Vd = Vc` and `Ed = Ec`. This is the **isolated**
+selection of §2, and it needs all of the following:
+
+- No unselected face uses an edge of the closure.
+- No edge outside the closure uses a vert of the closure. A wire that hangs from a corner breaks
+  this. So does an unselected face that touches the selection at one vert.
+- Every end of a named wire is itself named or is a corner of a selected face.
+
+With `use_only_faces` set, the counts also change if the mesh has any wire edge or loose vert,
+selected or not.
 
 ---
 
@@ -478,7 +471,7 @@ split-specific ones are `use_only_faces` and the boundary-map fix-up.
 
 - **Two adjacent selected faces.** The shared interior edge is copied once by
   duplicate (radial-2 in the copy, absent from `boundary_map` —
-  [`DUPLICATE.md`](DUPLICATE.md) §3.4 / §6.1) and deleted on the original side
+  [`DUPLICATE.md`](DUPLICATE.md) §3.3 / §6.1) and deleted on the original side
   (solely owned by the selection). The selection's *outer* perimeter is the
   frontier. Pins that the clone's two faces stay welded across their shared
   clone edge while the pair tears loose as one connected piece.
@@ -526,17 +519,15 @@ split-specific ones are `use_only_faces` and the boundary-map fix-up.
 - **Empty selection.** Duplicate is a no-op, delete is a no-op, all output slots
   empty. A whole no-op.
 
-- **Active-face re-point.** If the active face is selected, split re-points it at
-  its clone (§3.2). Topology-invisible; observable only through the active-face
-  pointer, which a topology-only canonical comparison does not capture. Not a
-  scaffold target under the current harness.
+- **The active face is selected.** Its clone becomes active (§3.2). Only reading the active
+  face back shows this; no element, flag, layer value or output slot differs.
 
 The two contrast axes worth A/B-pinning as **pairs**:
 
 1. **`use_only_faces` on a face-plus-loose-edge fixture** — the loose-wire pair
    above. `split_use_only_faces_drops_loose_edge` (flag on → orphaned endpoints
    and the clone's loose parts swept; `−3 V` net) paired with
-   `split_use_only_faces_zero_keeps_loose_edge` (flag off → named wire edge and
+   `split_use_only_faces_zero_keeps_orphaned_endpoints` (flag off → named wire edge and
    loose vert still deleted, but the wire's two unnamed endpoints spared as
    orphaned loose verts; `+2 V` net). The discriminator is the *vert count*, not
    whether the named loose originals die — they die either way. The contrast is
@@ -611,17 +602,9 @@ The §3 steps map onto the two meshes as follows.
   cross-mesh tear must drive explicitly — it is *not* reachable by setting the
   `split` operator's inert `dest` slot.
 
-- **Step 2 — active-face re-point (does not apply cross-mesh).** The same-mesh
-  step re-points the source mesh's active face at *its clone* through duplicate's
-  `face_map` (§3.2), so the active-face pointer survives the deletion of the
-  original. Cross-mesh that is not well-formed: a mesh's active face must be one
-  of *that mesh's* faces, and the clone is now a face of `dest`, not of the
-  source. The source mesh cannot adopt a destination face as its active face, and
-  the destination mesh's own active-face pointer is an independent piece of state
-  the tear does not touch. So cross-mesh the re-point is simply skipped; the
-  source's active face follows ordinary delete behaviour (it is cleared if it was
-  among the deleted originals). This is topology-invisible either way (§3.2) and
-  not a scaffold target under the current harness.
+- **Step 2 — the active face (does not apply cross-mesh).** The active face of a mesh is one
+  of its own faces, and the clone is a face of `dest`. The step is skipped. If the source's
+  active face is selected, the delete clears it. The active face of `dest` stays as it was.
 
 - **Step 3 — delete the originals (source-mesh faces context, unchanged).** Flag
   the input `geom` (and run the §4 widening first if `use_only_faces` — see §8.3)
@@ -733,8 +716,8 @@ changes *which source elements* are swept.
 
 ### 8.4 Element-count deltas cross-mesh
 
-The same-mesh deltas of §6 net out within one mesh as `+(Vc − Vd) / +(Ec − Ed) /
-+0`. Cross-mesh the additive and subtractive halves land in **different** meshes,
+By default the same-mesh deltas of §6 net out within one mesh as `+(Vc − Vd) /
++(Ec − Ed) / +0`. Cross-mesh the additive and subtractive halves land in **different** meshes,
 so they no longer cancel and must be read per mesh. Using §6's notation (closure
 counts `Vc / Ec / Fc`, and the `Ed` and `Vd` of §6):
 
@@ -752,10 +735,10 @@ two meshes. The source-side deltas are exactly [`DELETE.md`](DELETE.md) §10's
 faces-context deltas for the selection; the dest-side deltas are exactly
 duplicate's additive `+Vc / +Ec / +Fc` ([`DUPLICATE.md`](DUPLICATE.md) §8.5).
 
-The §8.3 flag interaction shows up in the deltas too: `use_only_faces` enlarges
-`Vd` on the **source** side by the unnamed wire endpoints, and also deletes the source's wires
-and loose verts outside the closure, but the **dest** side stays a full `+Vc / +Ec / +Fc` regardless of
-the flag, because the widening never reaches `dest`. The fully-isolated-selection
+The §8.3 flag interaction shows up in the deltas too: `use_only_faces` enlarges `Vd` on the
+**source** side by every closure vert that only wires kept or that was an unnamed wire end, and
+also deletes the `Vo` verts and `Eo` edges of §6. The **dest** side stays a full
+`+Vc / +Ec / +Fc` regardless of the flag, because the widening never reaches `dest`. The fully-isolated-selection
 no-op of §6 also splits: cross-mesh it is not a no-op but a clean *move* — the
 source loses the whole isolated component (`Ed = Ec`, `Vd = Vc`, all `Fc` faces)
 and `dest` gains an identical component, so the selection is relocated rather than
@@ -825,13 +808,13 @@ order and the order of `geom.out`. All three are as in duplicate
 made, so no clone takes the slot of an original. The slots free after the split follow from
 §3.3.
 
-What is **not** observable and must not be asserted: the iteration order of a map, and the
-active-face pointer (a selection-model detail).
+The iteration order of a map is not part of the contract. Neither is the active face, which
+changes nothing else (§3.2).
 
 Because split is a strict composition, an implementation that already has a
 parity-correct `duplicate` ([`DUPLICATE.md`](DUPLICATE.md)) and a parity-correct
 `delete` **faces** context ([`DELETE.md`](DELETE.md) §4) reduces split to: call
-the first, re-point the active face, run the §4 widening if `use_only_faces`,
+the first, move the active face if the mesh has one (§3.2), run the §4 widening if `use_only_faces`,
 call the second once, with every marked element of all three kinds in one seed (§3.3), and
 run the §5 boundary-map fix-up inside it. The A/B surface to pin
 is therefore small and mostly about the *composition* (the seam, the fix-up, the

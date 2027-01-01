@@ -400,12 +400,12 @@ its Euler-operator core:
     loose vert of the mesh, the clone's own included (the default deletes only the
     *named* ones); the `boundary_map.out` key fix-up that rewrites a
     deleted-source frontier edge to a `clone → clone` self-map; the
-    element-count deltas (`+(Vc−Vd) / +(Ec−Ed) / +0`, degenerating to a no-op
+    element-count deltas (by default `+(Vc−Vd) / +(Ec−Ed) / +0`, which is zero
     for a fully isolated selection); and the edge-case / A/B contrast taxonomy
     (isolated vs interior tear, the `use_only_faces` on/off pair, the shared
     vs solely-owned `boundary_map` branches). Adds no Euler operator of its
-    own — the active-face re-point through duplicate's `face_map` is the only
-    split-specific surgery beyond the two halves.
+    own. Beyond the two halves it only widens the delete, rewrites those map
+    keys and moves the active face to its clone.
 
 22. **[`MIRROR.md`](operators/MIRROR.md)** — the **mirror** operation: reflect a
     selection across a plane and weld the reflected copy back onto the original at

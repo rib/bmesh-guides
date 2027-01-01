@@ -58,7 +58,7 @@ and faces — and a small bag of booleans that fine-tune what comes out:
 | `use_normal_flip` | bool | Reverse the side wall winding. The default winding is chosen so that walls' outward face normals point away from the duplicated face (see §4.2); flipping inverts that choice. |
 | `use_normal_from_adjacent` | bool | Take each wall's winding cue from the original edge's radial entry, as it stands when the wall is built, instead of from the duplicate face's loop. With no loop left on the original edge the cue is a fixed value. §5 gives the rule and the cases where it changes the result. Spin sets it on every step after the first. |
 | `use_dissolve_ortho_edges` | bool | While building the walls, absorb each wall whose original edge carries exactly one face, when that face is roughly *perpendicular* to the average lift normal. The wall is joined into that face, which is one of: the surround (originals deleted), a kept input face on a mesh-boundary edge (originals kept, §7.5), or the one face of a named edge with no input face (either way). Geared at the extrude-manifold gesture (lifting a face whose neighbours stand at right angles, e.g. the top of a box), where the operator would otherwise leave a sliver wall on each perpendicular side. The gate reads the stored face normals, which the operator does not refresh first (§7.1, §7.2). |
-| `use_select_history` | bool | Carry the editor's selection history across the extrude: where the history names an element that's been extruded, rewrite the entry to name the duplicate. Pure bookkeeping; topology is unaffected. |
+| `use_select_history` | bool | Carry the editor's selection history across the extrude: where the history names an element that's been extruded, rewrite the entry to name the duplicate, and drop the other entries. Pure bookkeeping; topology is unaffected. |
 | `skip_input_flip` | bool | If set, do not flip the original input faces when they are kept (§6.1). Used by chained operators (e.g. spin) that manage orientation themselves. |
 
 The output is a single mixed element buffer, `geom.out`, holding the
@@ -2075,11 +2075,13 @@ Other observable contracts:
   destroys many elements. Any element-index table or cached index from
   before the call is stale by the time the call returns. See
   [`BMESH_API.md`](../BMESH_API.md) on index-table dirty bits.
-- *The active face, if it was extruded, becomes the duplicate.* If
-  `act_face` was in the input, it is remapped to its duplicate via the
-  duplicate sub-operator's face-map.
-- *Selection history, if `use_select_history` was on, is remapped* — any
-  named element that was extruded is rewritten to its duplicate.
+- *The active face, if it was extruded, becomes the duplicate.* If the mesh's
+  active face was in the input, its duplicate becomes active, whatever
+  `use_select_history` says and whether or not the originals are deleted
+  ([`../BMESH_API.md`](../BMESH_API.md) §9).
+- *Selection history, if `use_select_history` was on, is remapped.* An entry
+  that was duplicated is replaced by its duplicate, and every other entry is
+  dropped.
 - *Normals are recomputed on return* from an outermost run (§4.7).
 
 ---

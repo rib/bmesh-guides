@@ -42,7 +42,7 @@ Duplicate takes a single mixed-type input buffer and three flags:
 |---|---|---|---|
 | `geom` | mixed element set (verts ∪ edges ∪ faces) | (required) | The seed selection. Each entry is read by its element kind and routed per §3. A face implies its edges and verts (its **closure**); an edge implies its endpoints. The caller need not name the implied lower elements — duplicate walks the closure itself. |
 | `dest` | mesh pointer | none (same mesh) | Optional destination mesh. When null, the copy lands in the *same* mesh as the source (the in-place case, which is the one this document develops in full and the one every loopmesh consumer needs). When set, the copy lands in a *different* mesh; see §8.5. |
-| `use_select_history` | bool | `false` | When set, the source mesh's ordered selection history is remapped onto the clones so the copy inherits the same "most recently selected" ordering. A selection-model convenience; it does not change which elements are copied or their topology. Only meaningful in the same-mesh case. |
+| `use_select_history` | bool | `false` | When set, each entry of the mesh's selection history is replaced by its clone, in the same order, and an entry that was not copied is dropped. The active face, if it was copied, is replaced by its clone too ([`../BMESH_API.md`](../BMESH_API.md) §9). When clear, neither changes. The flag does not change which elements are copied or their topology. Only meaningful in the same-mesh case. |
 | `use_edge_flip_from_face` | bool | `false` | When set, the clone of an edge with exactly one face has its endpoints swapped if that face's loop on the edge starts at the edge's first endpoint (§7). |
 
 Duplicate emits a rich set of output slots — far more than most operators,
@@ -287,8 +287,8 @@ fn copy_vert(src: VertRef) -> VertRef {
 
 The bidirectionality means a consumer can ask "what is the clone of this source
 vert?" *and* "what source did this clone come from?" against the same map. Split
-uses the backward direction to fix up the active face after the originals are
-deleted; mirror uses the forward direction to find each clone for the reflect
+uses the forward direction to move the active face to its clone before the
+originals are deleted; mirror uses the forward direction to find each clone for the reflect
 step.
 
 The three maps (`vert_map`, `edge_map`, `face_map`) are populated for **every**

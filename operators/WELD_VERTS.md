@@ -509,7 +509,9 @@ From the rebuilt corner ring:
   merged into the existing face's (§3.2). If the existing face was itself rebuilt earlier in
   this pass, it has already lost its selection (table below), so it ends up selected only if
   the old face is. This is the duplicate-face contract
-  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.5).
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.5). If the old face was
+  the mesh's active face, the existing face becomes active
+  ([`../BMESH_API.md`](../BMESH_API.md) §9).
 
   The lookup covers every face still in the mesh, whether or not it is marked for
   deletion. That includes the face being rebuilt. A face whose ring comes out as its own,

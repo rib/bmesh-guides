@@ -381,9 +381,10 @@ right tool for state the user or higher layers care about.
 
 On top of selection flags sits a **selection model**: a consistent notion of
 what is selected across the three element domains (selecting a face implies its
-edges and vertices are "in" for many tools, etc.), plus a **selection history**
-— an ordered record of recent selections used to identify the "active" element
-(the last-selected vertex/edge/face) that many interactive tools key off.
+edges and vertices are "in" for many tools, etc.), plus two records for an editor:
+the **selection history**, an ordered list of recent selections whose last entry is
+the active element, and the **active face**, stored on its own. Operators keep both
+up to date and never read them to decide a result ([`BMESH_API.md`](BMESH_API.md) §9).
 
 **The selection flush.** Many operators end by recomputing selection from the mesh's
 select mode. Only an outermost run does it. An operator run inside another one does

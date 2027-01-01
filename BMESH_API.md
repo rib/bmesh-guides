@@ -1121,8 +1121,12 @@ Every other header flag, hidden and the tags included, comes from the source.
 A freshly created destination has its selection bits clear, so the copy comes
 out unselected.
 
-Selection is more than the `Select` bit: it is a domain-consistent model with an
-ordered history identifying the *active* element.
+Selection is more than the `Select` bit. The implications across domains are kept
+consistent, and the mesh has two records beside the flags:
+
+- The **active face** is one face of the mesh, or none.
+- The **selection history** is an ordered list of elements. Its last entry is the active
+  element.
 
 ```rust
 /// Set selection on an element, flushing the implication across domains
@@ -1137,10 +1141,14 @@ fn BM_face_select_set(mesh: &mut Mesh, f: Face, select: bool);
 fn BM_mesh_select_flush(mesh: &mut Mesh);
 fn BM_mesh_select_mode_flush(mesh: &mut Mesh);
 
-/// The active element (last selected) and its history.
+/// The last entry of the selection history, if it is a vertex.
 fn BM_mesh_active_vert_get(mesh: &Mesh) -> Option<Vert>;
-fn BM_mesh_active_face_get(mesh: &Mesh) -> Option<Face>;
-fn BM_mesh_active_face_set(mesh: &mut Mesh, f: Face);
+/// The active face. With `selected`, only if it is selected. With `fallback`, a mesh
+/// that has no such face gives the latest face in the history that is not hidden (and
+/// is selected, under `selected`), and failing that the first selected face in storage
+/// order.
+fn BM_mesh_active_face_get(mesh: &Mesh, fallback: bool, selected: bool) -> Option<Face>;
+fn BM_mesh_active_face_set(mesh: &mut Mesh, f: Option<Face>);
 // Selection-history management: BM_select_history_store / _remove / _clear /
 // _active_get / _validate.
 ```
@@ -1148,9 +1156,47 @@ fn BM_mesh_active_face_set(mesh: &mut Mesh, f: Face);
 Bulk flag operations operators use: `BM_mesh_elem_hflag_enable_all`,
 `BM_mesh_elem_hflag_disable_all`, `BM_mesh_elem_hflag_count_enabled`.
 
-**Porting note.** Reproduce both the *flush* semantics (cross-domain selection
-implication) and the active-element history; many interactive operators read the
-active element to choose a reference direction or pivot.
+**What changes the active face.** Deleting a face clears the active face if it was that
+one. Deleting any element takes it out of the selection history, and the selection flush of
+many operators drops entries that are no longer selected. Some calls also move the active face
+to another face:
+
+| Call | The face that becomes active | Operators that can reach it |
+|---|---|---|
+| Split | the clone of an active face named in `geom` ([`operators/SPLIT.md`](operators/SPLIT.md) §3.2) | `split` |
+| Region extrude | the duplicate of an active input face, whether or not the originals are deleted ([`operators/EXTRUDE.md`](operators/EXTRUDE.md) §12) | `extrude_face_region`, `solidify`, `spin` unless it duplicates |
+| Duplicate with `use_select_history` set | the clone of a copied active face ([`operators/DUPLICATE.md`](operators/DUPLICATE.md) §1) | `duplicate`, `extrude_face_region` |
+| `BM_faces_join` | the joined face, if an input was active and is deleted ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §9) | `dissolve_faces`, `dissolve_edges`, `dissolve_verts`, `dissolve_limit`, `join_triangles`, `connect_verts_concave`, `unsubdivide`, `contextual_create`, `triangle_fill` |
+| `BM_edge_rotate` | the new face that stands for the active one ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §9, "Edge rotate") | `rotate_edges`, `beautify_fill`, `triangle_fill`, `bridge_loops` |
+| Weld | the face already on the new corners, if the active face is dropped as its double ([`operators/WELD_VERTS.md`](operators/WELD_VERTS.md) §5.3) | `weld_verts`, `remove_doubles`, `pointmerge`, `collapse`, `dissolve_degenerate`, `mirror`, `symmetrize`, `bridge_loops` |
+
+`triangle_fill` joins and rotates only the faces of its own fill, and `bridge_loops` rotates
+only those of its own bridge. They move the active face that way only if the fill or the bridge
+took over a face that was already there. Discrete extrude does not move the active face. It
+deletes its input faces, so an active one is cleared.
+
+Some calls rewrite the selection history:
+
+- **Weld** first follows each entry that was merged away to the element it ends up merged
+  into. That element keeps one entry, at the place of the first entry that leads to it, but
+  only if it was in the history itself before the weld. Otherwise the entry is dropped.
+- **Duplicate, region extrude and edge-only extrude**, with `use_select_history` set, replace
+  each entry that was copied with its copy and drop every other entry.
+- **Discrete and per-vertex extrude**, with `use_select_history` set, replace each entry that
+  was copied with its copy and leave every other entry. If discrete extrude copies an edge or
+  vertex once for each of several input faces, the entry names the last copy.
+- **Mesh intersection** (`BM_mesh_intersect`), a tool and not an operator, empties the history.
+
+**Porting note.** Reproduce the *flush* semantics (cross-domain selection implication). The
+active face and the selection history are for an editor. Operators, Euler operators and
+queries read them only to keep the two records themselves up to date. Neither decides which
+elements are made, kept or deleted, their order, their flags, layer values or normals, or what
+an output slot lists. An implementation that stores neither matches in all of these. One that
+stores them has to follow the rules above. The branch of contextual create that would build
+edges from the history is disabled
+([`operators/CONTEXTUAL_CREATE.md`](operators/CONTEXTUAL_CREATE.md) §9). The helper that picks
+the corners for interactive editing of custom normals does choose by the history. It belongs to
+the editor, and no operator calls it.
 
 ---
 

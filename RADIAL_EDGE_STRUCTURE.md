@@ -3541,6 +3541,12 @@ below carries the framework's selection flush, which can change the union's
 selection after an outermost run in vertex or edge select mode (*Callers* under
 "Edge rotate" below).
 
+**The active face.** If the mesh had an active face before the join and has none
+once the inputs are deleted, the face the join returns becomes active
+([`BMESH_API.md`](BMESH_API.md) §9). An active input that survives a deleting join
+stays active. A caller that then deletes the returned face, as `dissolve_faces`
+does with a double, leaves the mesh without an active face.
+
 **The union's stored normal.** The union copies `region[0]`'s stored normal
 along with the rest of its per-face data. The join does not compute a normal
 from the union's corners, in either delete mode, so the union's stored normal
