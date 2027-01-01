@@ -350,8 +350,16 @@ The midpoint's attributes (per-vert customdata, and the per-loop
 customdata of every loop that gains it as a corner) are the linear blend
 of the rung's two endpoints at `t = 0.5`, the same two-source-linear rule
 `subdivide_edges` uses ([`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §7.2). The cut
-is measured from the rung's second stored endpoint, which decides what a layer
-that does not interpolate holds (§6.1.1).
+is measured from the rung's second stored endpoint. In a layer that does not
+interpolate, the new vertex holds that endpoint's value (§6.1.1). A new corner holds
+the value of the corner at which its own face's run along the rung starts, whichever
+end is stored second
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1). The faces on the
+two sides of a rung can therefore take it from opposite ends.
+
+Every segment of a cut edge, named or not (§3.1), holds that edge's own layers and
+flags, the seam and sharp marks included
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10).
 
 ### 3.1 Which edges are cut, and in what order
 
@@ -448,12 +456,29 @@ quads, with the new ring running down the middle:
 ```
 
 The A-side and B-side quads are what the operator returns in
-`faces.out`. One of each two is the source quad's own face (§4.2). Each fill quad inherits its source strip quad's per-face
-customdata verbatim (the one-source-per-fragment copy, like
-[`DUPLICATE.md`](DUPLICATE.md) §4 and
-[`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §7.2); the new connecting edge
-`m_i–m_{i+1}` and its loops take copied/default attributes the way any
-face-split's new edge does.
+`faces.out`. One of each two is the source quad's own face (§4.2).
+
+**What the pieces hold.** These rules cover every strip face, triangles included, and
+every number of cuts. They follow from the face split without an example edge
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3).
+
+- **Faces.** Every face cut from a strip face holds that face's layers, material index and
+  smooth flag. When a pair is cut, a strip face that has a rim edge and at least two cut sides
+  becomes `cuts + 1` faces. With one cut side there can be fewer, and with no rim edge the face
+  stays whole (§4.2).
+- **Edges across the strip face.** An edge that a split makes holds the default of every edge
+  layer ([`../BMESH.md`](../BMESH.md) §13), such as 0 in an integer layer and an empty string in
+  a string layer. It is neither a seam nor sharp, even beside a rung that is.
+- **The corners at its ends.** Before the split, the strip face has one corner at each end of the
+  new edge. At a cut vertex that corner got its layers in phase one, from the face's own two
+  corners on the rung (§3). The split makes a second corner there as a copy of it, so the two
+  pieces that meet at that vertex hold equal values at it. The strip face on the other side of
+  the rung has its own values there.
+
+For example, a strip quad with material 2 lies between two cut rungs marked as seams. Its corners
+hold 1.0 on rail A and 5.0 on rail B in a float layer. After one cut both pieces have material 2,
+each rung is two seam edges, the edge across is not a seam, and all four corners at its ends
+hold 3.0.
 
 ### 4.1 Element-count deltas (core, `cuts = 1`)
 
@@ -696,11 +721,12 @@ midpoint families into `N` continuous cut rings (the connecting edges
 quad into `N + 1` quads. A strip of `k` quads becomes a band of
 `(N + 1)·k` quads — `N + 1` quad rows running along the strip,
 separated by the `N` new rings. (At `N = 1` this collapses to the §4
-single-cut fill: one ring, `2k` quads.) Each fill quad inherits its
-source strip quad's per-face customdata verbatim — the same
-one-source-per-fragment copy §4 uses — and each new connecting edge and
-its loops take copied/default attributes the way any split-face-make-edge
-new edge does.
+single-cut fill: one ring, `2k` quads.)
+
+The layers follow §3 and §4, *What the pieces hold*. Every row holds the layers, the material
+index and the smooth flag of its strip face, and every segment of a rung holds the rung's edge
+layers and flags. The edges across the strip face hold the layer defaults. The two rows of a
+strip face that meet at `m_i^j` have equal corner values there.
 
 The order of the `N` splits, the face that keeps the source quad's slot and
 the first corner of each row are in §4.2. The order of the quads is in §3.1.
@@ -759,12 +785,19 @@ quantum, but not always bit for bit when `N > 1`. The profile (§6.3)
 and the other modes (§6.2) move the verts from there, and their positions need a
 tolerance. `smooth` has no effect under LINEAR.
 
+**The layers do not follow a vert that is moved.** They are written at the cut, and only the
+position is written after that. In every mode, and with any profile, vertex `m_i^j` and the
+corners at it hold what plain LINEAR gives. In a float layer this is the blend at `t_j`. Take a
+rung whose ends hold 1.0 at rail A and 5.0 at rail B. Under SURFACE at `smooth = 0` and
+`cuts = 2`, its first new vert from rail A is at `7/27` of its length (§6.2.3). That vert holds
+`1 + 4/3 ≈ 2.333`, the value at `1/3`. The value at `7/27` would be about 2.037.
+
 ### 6.2 `interp_mode` — LINEAR vs PATH vs SURFACE
 
 `interp_mode` chooses **how the inserted ring verts are positioned across
 the strip**. It is a *positions-only* parameter: it never changes the
 topology of §3–§4 (which rungs are split, how each strip quad is sliced
-into rows). All three modes act on the *same* inserted verts the §6.1
+into rows), nor any layer value (§6.1.4). All three modes act on the *same* inserted verts the §6.1
 ladder fill produces; they differ only in where each inserted vert lands
 in space.
 
@@ -1465,6 +1498,7 @@ on the inserted levels if the factor is not zero.
 `smooth` and the profile are independent. `smooth` shapes the curves of §6.2 on which the verts
 are placed, and the profile then scales the result. With `smooth = 0` the profile still moves the
 verts. With a factor of zero this section does nothing, and the placement is that of §6.2.
+Like the modes, the profile writes positions only. The layers keep the values of §6.1.4.
 
 #### 6.3.1 The per-level shape-size cache
 
@@ -1732,6 +1766,16 @@ Strong A/B cases to cover (building on the fixtures in
 - **Storage order.** Faces starting at each corner, rail edges stored in another order
   and from the other end, rungs stored in both directions, and a mesh with free slots.
   Pins §3.1, §4.2 and §6.4 by slot.
+
+- **Layers.** Give every face and edge its own value in a numeric and a string layer, and
+  every face its own material index. Make some faces smooth and others not, one rung a seam and
+  another sharp. Use `cuts` 1 and 3, a strip triangle, and a mesh with free slots, where a new
+  edge must hold the defaults and not what the slot held before (§4).
+
+- **Blended layers.** Put a float layer on the vertices and one on the corners, with different
+  values at the two ends of each rung. Use `cuts = 2` under PATH, under SURFACE, and under LINEAR
+  with a profile (§6.1.4). Check in at least one case that a vert moved along its rung. Without
+  such a move, a blend by final place gives the same value.
 
 - **Two separate strips, and two strips that share a rail.** Pins the pairs of §2.2. With
   two strips, BMesh can give up to four results.
