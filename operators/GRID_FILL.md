@@ -69,7 +69,7 @@ The operator emits one output buffer:
 
 | Output | Type | Contents |
 |---|---|---|
-| `faces.out` | face set | Every new face: one for each of the `(cols−1) × (rows−1)` cells of a `cols × rows` lattice, less one in the case of §3.4 where a cell has no face. |
+| `faces.out` | face set | Every new face: one for each of the `(cols−1) × (rows−1)` cells of a `cols × rows` lattice, less one in the case of §3.4 where a cell has no face. They are in storage order (§7.1). |
 
 There is **no `normal` parameter** (unlike triangle-fill): grid-fill never
 projects onto a plane. Winding is settled from a vote over the four boundary
@@ -946,10 +946,16 @@ and layers, and gets the other's faces (§3.4c). An edge of the input takes part
 - A parallel edge lies beside the member edge that was split. The member edge goes, though
   it is the input's, and the parallel one remains with the faces of both.
 
-Two new edges can also become one, at a corner where a side and a rail both have a scaffold
-(below).
+Two new edges can also become one, in two cases:
 
-The edges that the operator adds come after those of the input. They are made with the
+- At a corner where a side and a rail both have a scaffold (below).
+- At a vertex `s` that is on a side and, away from the corners, on a rail too (§3.3, "A rail through
+  a side"), if a scaffold `t` is on it. `s` in its place on one member and `t` on the other can both
+  be next to the same interior vertex `i`. Then `t`–`i` is merged into `s`–`i`, whichever was made
+  first. With one scaffold on `s`, it is fixed that `s`–`i` remains.
+
+If no slot is free before the call, the edges that the operator adds come after those of the
+input. Otherwise they can take slots among those (§3.4d). They are made with the
 faces, cell by cell in the order of §7.1. For a cell with the corners `c0 c1 c2 c3` in
 the order of §7.1, scaffolds included, look at the pairs `c3 c0`, `c0 c1`, `c1 c2` and
 `c2 c3` in that order. Make an edge for each pair that has none. Its first stored end
@@ -1108,7 +1114,8 @@ edge of the group can outlive it. The order is fixed in these cases:
 
 - One edge stays and the group has one other. The other is merged into it. This is the input
   wire above, also if two vertices are added on `s`, and an edge parallel to a split member
-  edge, also if a vertex is added on each end.
+  edge, also if a vertex is added on each end. It is also the two new edges at a vertex where a
+  rail passes through a side and one vertex is added (§3.4b).
 - Several edges stay, which are parallel edges of the input, and the group has at most one
   other edge. From both of their vertices, short edges must lead to every vertex added there,
   so that neither vertex can go. The other edge goes into the one that the lookup finds.
@@ -1166,6 +1173,111 @@ For such a group, only which faces there are between the two vertices is fixed.
 > 24 orders of the collapses for each mesh, and reaches every kind of group that is not fixed.
 > Those groups come out differently, and no others do. Where the only parallel edge that is
 > added has no face, just the fixed groups are checked.
+
+### 3.4d The storage slots that are taken and freed
+
+A new element takes the slot that was freed last, or the next slot never used if none is free
+([`../BMESH.md`](../BMESH.md) §3). When a member grows, BMesh makes added vertices, short edges
+and some other elements, and then frees them. This has two results:
+
+- The elements that are made after the fill reuse those slots.
+- If slots were free before the call, the added elements take them first. The elements that stay
+  then get other slots than they would without the added ones.
+
+An implementation that makes no splits has to take a slot for each of these elements, hold it with
+a placeholder, and free it. A call that makes nothing takes no slot and frees none.
+
+**Taking.** Vertices, edges and faces each have their own slots. Take them in this order:
+
+1. **Splits.** Each split takes a vertex slot for the added vertex and an edge slot for the short
+   edge. The member edge keeps its own slot. The splits are in the order of §3.4a, first those of
+   the shorter side and then those of the shorter rail.
+2. **Interior vertices**, row by row (§5).
+3. **Cells**, in the order of §7.1. Each takes an edge slot for each edge that it makes, in the
+   order of §3.4b, and then a face slot.
+
+In step 3, treat every added vertex as a vertex of its own, as it is until the collapse. So a slot
+is also taken in these cases:
+
+- **A new edge beside one of the input.** The added vertex `t` is on `s`, a cell needs an edge from
+  `t` to the vertex `o`, and `s` already has an edge to `o`. The cell takes a slot for `t`–`o`
+  when its turn comes.
+- **The second inner edge at a corner with two added vertices.** Let a side and a rail both have an
+  added vertex on their common corner, and let `t` and `u` be the ones next to it. Let `i` be the
+  inner vertex of the cell there. Both `t`–`i` and `u`–`i` take a slot, each in the first cell that needs it. At
+  `grid[0][0]` the corner cell takes both. At `grid[cols-1][rows-1]` the two cells next to it have
+  taken them already. At the other two corners, the cell made before the corner cell takes one and
+  the corner cell takes the other.
+- **The second inner edge where a rail passes through a side.** The added vertex `t` is on `s`, and
+  `s` is on the other member too. Both can need an edge to the same inner vertex `i` (§3.4b). Each
+  takes a slot in the first cell that needs it, and either can be first. The collapse frees the slot
+  of `t`–`i`.
+- **The face of a cell that is left with two corners** (§3.4). It takes a slot like any other.
+
+All of this comes before the first slot is freed. So the slot of each element that is made is
+fixed, and so is the number of slots ever used.
+
+**Freeing.** Each collapse removes one short edge and the vertex `t` at its second end, which is the
+added one unless that one can outlive the input's (§3.4b). It frees slots in this order:
+
+1. the short edge;
+2. the edges of `t` that are merged into another edge (§3.4b), in their order round `t` (§3.4c): the
+   member edge if it has a parallel one, and then the new edges made at `t`, in the order made;
+3. the face left with two corners, at the second collapse of the two that take a corner of it;
+4. `t`.
+
+The slot freed last is reused first. So with one added vertex, the next edges take the slots of
+the merged edges from the last to the first, then the slot of the short edge. Slots
+that were free before the call and were not taken come after all of these, in the order that they
+had.
+
+> **Worked check.** Take the frame of the worked check in §3.4c, with no free slot. It has vertices
+> 0 to 6, edges 0 to 6 and no face. The split takes vertex 7 and edge 7. The cells make `b1`–`t1`
+> as edge 8 and `b2`–`t` as edge 9. The collapse frees edge 7 and vertex 7. The next two vertices
+> take 7 and 8, and the next two edges 7 and 10.
+>
+> Now add a wire `b2`–`t1` as edge 7. The short edge is 8, `b1`–`t1` is 9 and `b2`–`t` is 10. The
+> collapse frees 8, and then 10, which is merged into the wire. The next edges take 10, 8 and 11.
+
+> **Worked check.** Before the call, vertex slots 2 and 5 are free, and 5 was freed last. One
+> vertex is added and there are two interior vertices. The added vertex takes 5, the first interior
+> vertex 2, and the second a slot never used. The collapse frees 5. Without a split the interior
+> vertices would take 5 and 2.
+
+**What is fixed.** Only the order between collapses comes from memory addresses (§3.4b). With one
+added vertex there is one collapse, and the order in which all free slots are reused is fixed. With
+more, each kind of element is fixed as far as this table says:
+
+| | Only the set of freed slots | Only their number | Not even the number |
+|---|---|---|---|
+| Vertices | no added vertex can outlive one of the input | one can (the table in §3.4b) | never |
+| Edges | in every group of §3.4c with several edges, it is fixed which remain | in some group it is not | the same, and two edges of that group still join the same two vertices after the splits |
+
+- **Faces.** At most one is freed, since only one side and one rail grow and they have one corner in
+  common. So the order is always fixed.
+- **Edges at a vertex that can go.** If an added vertex can outlive that of the input but no two
+  edges become one there, each collapse frees just its short edge, and the set of edge slots is
+  fixed.
+- **Only the number.** In a group of §3.4c where no edge stays, any of several can be the one that
+  remains. This includes the two inner edges at a corner with two added vertices: one of their two
+  slots is freed. It also includes a split member edge and one edge parallel to it, at a vertex that
+  an added one can outlive.
+- **Not even the number.** Two parallel wires end at a vertex of the input that an added one can
+  outlive. If it goes, the wires become one and a slot more is freed. If it stays, both remain.
+
+The slots that were free before the call and are left keep their order in every case. Where the
+order of the others is not fixed, an implementation can free them in any order.
+
+> **Test status.** `op_grid_fill_slots.rs` makes vertices, edges and faces after each fill, enough
+> to fill every free slot and one more, and compares their places by order, set or number as above.
+> Each arm checks BMesh against a model of this section first. The `grid_fill_slots_…` arms cover
+> equal spans, one and several added vertices, a side and a rail that grow on one corner and on two,
+> a wire and a parallel edge that are both merged, parallel wires that can become one, a rail
+> through a side vertex with one added, and slots that are free before the call. Scenes with several collapses are built five times, or twice if
+> slots are free before the call. BMesh freed in
+> different orders, left different sets and, with the parallel wires, different numbers of free
+> edges. `grid_fill_corner_data_search` and `grid_fill_rail_search` compare the same on random
+> meshes.
 
 ---
 
@@ -1563,7 +1675,9 @@ listed. Existing perimeter edges are reused. §3.4b gives the order in which the
 edges are made, and what the collapse does to these corners.
 
 `faces.out` has the new faces: one per cell, less those that the collapse leaves with
-two corners (§3.4).
+two corners (§3.4). They are in the order in which they are stored. If no face slot was free
+before the call, this is the order in which they were made. Otherwise the first cells take the
+free slots, the one freed last first, and the order can differ (§3.4d).
 
 A cell gets a new face even if a face with the same corners exists. The existing face is
 unchanged and is not in `faces.out`. This also holds for a triangle that the collapse
@@ -1823,7 +1937,11 @@ Strong cases to cover (built on fixtures from
 - **Corner and face data**: give the bordering corners values with no pattern, so that a
   wrong source, weight or end shows. Cover faces on all four members, on each alone, on
   part of a side and on none, side edges with two faces, unequal spans, and both orders.
-- **`faces.out`**: assert the slot lists exactly the new faces, triangles included, nothing else.
+- **`faces.out`**: assert the slot lists exactly the new faces, triangles included, nothing else,
+  in storage order. Free some face slots before the call, so that this is not the order in which
+  they are made.
+- **Storage slots**: make more elements after the fill and compare their places (§3.4d). Free some
+  slots of each kind before the call, both fewer and more than the fill takes.
 - **`use_interp_simple` on a warped frame**: pin interior-vertex positions for
   each mode (contrast pair) so the two interpolation paths are distinguished.
   Include an **off-center** frame (≥ 4 verts along one axis, e.g.
@@ -1869,7 +1987,8 @@ The A/B arms for topology, positions and rejected inputs are in
 flipped order and the order in storage are in `op_grid_fill_corner_data.rs` (§3.4b,
 §4.2, §7). Those for hidden elements, the choice of the rails, the edges round each vertex
 and the faces round each edge are in `op_grid_fill_rails.rs` (§3.2, §3.4c). Those for the
-choice of the two sides are in `op_grid_fill_branches.rs` (§3.1). Each arm in the
+choice of the two sides are in `op_grid_fill_branches.rs` (§3.1), and those for the slots that are
+taken and freed in `op_grid_fill_slots.rs` (§3.4d). Each arm in the
 first file drives
 BMesh's `grid_fill` through the `bms_grid_fill` / `bms_grid_fill_out` FFI shims as
 the oracle and `LoopMesh::grid_fill` as the candidate, and asserts the two
