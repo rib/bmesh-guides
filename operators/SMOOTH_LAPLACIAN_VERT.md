@@ -776,12 +776,25 @@ plane. The second row needs parts that cancel. Take two open surfaces of triangl
 opposite winding, and smooth only one. The volume is zero before and not after, and all free vertices
 collapse to the origin.
 
+**Volumes left over from cancelling terms.** If the terms of the sum cancel, or the solve puts the faces
+in planes through the origin, the volume after it is mostly rounding. The scale follows that volume, so
+it is mostly rounding too. Take two triangles about `0.01` across, with one corner locked and both factors
+zero, whose shared edge the solve puts on a line through the origin. Two implementations wrote the same
+positions but for the last digit of one coordinate. The volumes were `7.8e-17` and `2.0e-16`, and the
+scales 1,158 and 850. Where the volume before is zero, such a difference can decide between no rescale
+and a collapse to the origin.
+
+The cut of a face can also turn on the last digit. Take a box with one side open and a pentagon among its
+five faces, where the solve brings two of the pentagon's corners almost to the origin. One coordinate
+differed by one unit in the last place. The pentagon, whose stored normal was zero, was then cut into
+other triangles, and the volume was 1,146 where BMesh had 824.
+
 **What is rescaled.** Every free vertex is, with no exception. Each of its coordinates on an enabled
-axis is multiplied by the scale in `f32`, once for each copy of the vertex in `verts` (§5.1). Vertices that were pinned, reverted by
-the gate, or are outside the region or on no face at all are scaled from the positions they have. Locked
-vertices are not. The scale is about the origin and not about the mesh's centre, so a mesh away from the
-origin also shifts. The volume is restored exactly only if every vertex is free
-and listed once, and every axis is on.
+axis is multiplied by the scale in `f32`, once for each copy of the vertex in `verts` (§5.1). Vertices
+that were pinned, reverted by the gate, or are outside the region or on no face at all are scaled from
+the positions they have. Locked vertices are not. The scale is about the origin and not about the mesh's
+centre, so a mesh away from the origin also shifts. The volume is restored exactly only if every vertex
+is free and listed once, and every axis is on.
 
 ---
 
@@ -817,6 +830,20 @@ outside the region with four unselected one-face edges of length 2. Each row of 
 next to a locked vertex can do the same: its cotangents are squared in that vertex's equation (§3.2) and
 again in `Mᵀ M`.
 
+**A size where the matrix is singular.** Either outcome can occur: the operator stops, or it moves the
+mesh. Take a free rectangle outside the region with four unselected one-face edges, and sides `w` and `h`
+with `1/w + 1/h = 1` to within `f32` rounding. The square above is one. Where the rounded coefficients
+are exactly singular, the last pivot is zero in exact arithmetic. In `f64` it is zero or a tiny number,
+depending on how the earlier steps round. That changes with the order of the unknowns and with the order
+in which the solver does its sums. Eliminating the same system in all 24 orders of the four corners, with
+exchange of rows, gave a zero pivot in 16 of them for `1.72` by `2.3888888`. BMesh solves that one and
+stops on `1.4` by `3.5000002`. Another solver can stop on other sizes, even with the same order of
+unknowns.
+
+If the system is solved, the corners can be off by `+d, −d, +d, −d` for any `d` on each axis, and the
+gate of §7.1 reverts many of them. If it is not, the whole mesh stays, including parts that share no equation
+with the rectangle.
+
 **A very large unscaled term.** The factors scale the terms of a free vertex in the region that is listed
 an odd number of times by its own sums, which keeps them moderate. The unscaled terms of §3.2 can be many
 orders of magnitude larger than the rest of `M`, in three ways:
@@ -843,6 +870,11 @@ and both factors zero. All coordinates are under 1. BMesh's solved positions are
 gate then reverts an edge at the shared vertex, which stays where it was. The exact solution passes the gate
 there and puts that vertex within `2e-5` of the origin. In the mesh with the sliver, BMesh's solve is so far
 off that the gate reverts five vertices that should move.
+
+A large term can also make the last digit of the input count. In a mesh about `0.01` across, the equation
+of a free vertex outside the region adds `97,444 · (x₀ + x₃)`, where `x₀` and `x₃` are corners that cancel.
+Half a unit in the last place of the input then moves the exact solution by `2.3e-5`, 35 times the
+tolerance of §10. Two implementations that were off by `2.0e-5` and `5.1e-6` are equally right.
 
 ---
 
@@ -890,7 +922,15 @@ a position was off by 24 times the tolerance. The other had a sliver at a locked
 vertices that should move stayed. To confirm such a case, solve BMesh's equations exactly and see which side
 is off.
 
-Step 2 needs no such allowance.
+Step 2 needs no such allowance, since it takes each implementation's own positions. The final positions of
+two implementations can differ where step 1 agrees, if the volume is small beside the error it can have
+(§8). To estimate that error, take for each written coordinate its `f32` rounding plus what the solve can
+lose, multiply by how fast the volume changes with that coordinate, and add up the sizes.
+If the error is small beside the volume, a third of their ratio is the relative error of the scale, and a
+vertex listed `n` times gets `n` times that. If the error is as large as the volume, the scale can be
+anything, and the volume can come out as zero in one implementation and not in the other. If the volume
+before is zero, only that second case matters. The estimate does not see a face that is cut differently.
+Beside a very large unscaled term (§9) a solve can lose more than this estimate.
 
 Cases that separate the rules:
 
