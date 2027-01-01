@@ -335,7 +335,7 @@ For each loop `l` in `e`'s radial cycle:
 
 - Skip `l` if it is loop-tested. Otherwise mark it loop-tested, whatever the
   tests below decide.
-- Skip if the loop's previous edge around its face, the incoming side, is **not**
+- Skip if the loop's previous edge around its face, the incoming side, is not
   in the input set. At the start of a walk the outgoing side is `e`, an input
   edge, so both sides have to be candidates. After a surgery the walk can be on a
   new edge, which is not in the input set (§6.3). The outgoing side needs no test of its own:
@@ -380,6 +380,9 @@ taken is `{0, 3}`: the first face is gone, the other two stay, and the mesh is v
 other meshes with such an ear BMesh crashes. An implementation that refuses the split and
 flags nothing keeps the ear, which differs from BMesh on that mesh.
 
+**The triangle at the ear** goes in §7, unless a later surgery in another face cuts one of its
+sides (§6.4). The corner counts below are for a face that no other surgery cuts.
+
 Three sub-cases, distinguished by the relationship between `len_prev`
 and `len_next`:
 
@@ -389,15 +392,15 @@ The far ends of the two sides are close to each other. Merging them closes the
 ear.
 
 - **Triangle face (side count is 3).** Flag the loop's next edge around the face,
-  which is the side opposite the corner. §7 merges its two ends, and the triangle
-  goes. The opposite side is flagged even if it is not in the input set. This is
+  which is the side opposite the corner. §7 merges its two ends, which
+  leaves the triangle two corners. The opposite side is flagged even if it is not in the input set. This is
   the only edge of the original mesh, besides a diagonal that already exists,
   that the operator can collapse without its being an input edge.
 - **Larger face.** Split the face between the previous and the next corner vertex
   with split-face-make-edge (SFME,
   [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3), and flag the
   diagonal. The split leaves a triangle with the ear at its tip and an
-  `(n−1)`-gon. §7 merges the diagonal's two ends, so the triangle goes and the
+  `(n−1)`-gon. §7 merges the diagonal's two ends, and the
   other face is left with `n − 2` corners. On a quad that is two, and that face goes
   too.
 
@@ -416,8 +419,8 @@ ear.
   the diagonal.
 
 §7 merges the new vertex with the previous corner vertex. The face then runs from
-there along the far piece of the longer side and has `n − 1` corners. A triangle goes
-completely. Its third side and the far piece then join the same two vertices and become one
+there along the far piece of the longer side and has `n − 1` corners. If the input face
+was a triangle, that is two, and nothing is left of it. Its third side and the far piece then join the same two vertices and become one
 edge, which stays.
 
 #### 6.2.3 `len_next < len_prev` (outgoing side shorter)
@@ -520,11 +523,75 @@ clipped and `w` is cut short. The first corner's shorter side, and with it its g
 enough. It is not tested again in this call.
 
 The edges of the mesh are visited in storage order. The edges that the splits make
-are not input edges, so the pass does not start a walk from them.
+are not input edges, so the pass does not start a walk from them (§6.4).
 
 The §6 walk's cost is O(sum of radial cycle lengths on surviving
 input edges) plus O(1) for each corner test. On a
 manifold mesh both terms are O(|E|) per operator invocation.
+
+### 6.4 Storage order
+
+The operator goes through the mesh's edges in storage order
+([`../BMESH.md`](../BMESH.md) §3, *Storage order*) in §5.1 and again in §6, and each
+collapse does so to find its seeds ([`COLLAPSE.md`](COLLAPSE.md) §5.1). The pass of §6 sees
+the edges as the first collapse left them. The order of the caller's list has no effect.
+
+**Slots.** §6 deletes nothing. Each surgery makes these elements, in this order:
+
+1. The split of a side, if there is one, makes the new vertex and the near piece. The
+   near piece runs from the corner vertex to the new one. The far piece keeps the slot of the
+   original edge, and its direction.
+2. The face split makes the diagonal, unless it adopts an edge, and the new face. The
+   diagonal runs from the vertex before the corner to the one after it. An adopted edge keeps its
+   own slot and direction.
+
+The input face keeps the triangle, and what is left of the face is in the new face's slot. §7
+drops the triangle, and a handle to the input face is then dead after the call, unless a
+surgery in another face has cut one of the triangle's two sides. The triangle then has a fourth
+corner at the cut. If that corner does not merge with the others, three are left and the
+triangle stays, in the input face's slot. An equal ear on a triangle makes no face.
+
+A new element takes the slot of its kind that was freed last, and a slot at the end when none is
+free. A first collapse frees faces, edges and vertices, each kind in storage order
+([`WELD_VERTS.md`](WELD_VERTS.md) §6.1). So the first edge that §6 makes takes the last edge
+slot freed, and the next one the slot before. New faces and vertices do the same with the slots
+of their kind. A later edge can thus be stored before an
+earlier one, and either can be stored before an input edge that the pass has yet to reach.
+
+The pass skips a new edge wherever it is stored. One that has the slot of an input
+edge deleted by the first collapse is still not an input edge. If you keep the input set or the
+collapse-pending flags by slot, clear both when an edge is made.
+
+**The vertex that stays.** §7 floods over the flagged edges. Their places in storage give the
+seeds, and the disk order at each vertex gives the rest of the walk. A new edge goes to the end
+of the disk at both its ends. At a new vertex the far piece comes first, then the near piece, then
+the diagonal ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.1, §8.3). The first end of the
+edge taken last stays ([`COLLAPSE.md`](COLLAPSE.md) §4.2). For a flagged edge that
+touches no other, that is its first end:
+
+| Surgery | Vertex that stays |
+|---|---|
+| Equal sides, on a triangle | the first stored end of the third side |
+| Equal sides, on a larger face | the previous corner vertex, or the first stored end of an adopted edge |
+| Incoming side shorter | the previous corner vertex |
+| Outgoing side shorter | the new vertex. The next corner vertex goes, and its layers with it |
+
+Where flagged edges touch, the slots can decide. Take these points at `z = 0` and
+`dist = 0.01`, with the faces `[9, 10, 11]`, `[0, 1, 2, 3, 4]` and `[5, 6, 2, 7, 8]` made in
+that order:
+
+| 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| (1, 0.004) | (0, 0) | (1, 0) | (3, 4) | (1, 5) | (1, −0.004) | (2, 0) | (3, −4) | (1, −5) | (8, 0) | (8.005, 0) | (8, 0.005) |
+
+The corners at 1 and 6 are folded, with equal sides. Their diagonals are `(0, 2)`, made first,
+and `(5, 2)`. They touch at 2, so 0, 2 and 5 become one vertex:
+
+- With only the sides of the two corners as input, the first collapse does not run. The diagonals go
+  to the end, `(0, 2)` first. The flood takes `(0, 2)`, then `(5, 2)`, and 5 stays.
+- With the three sides of the small triangle as input too, the first collapse frees their
+  slots, which are 0, 1 and 2. `(0, 2)` takes slot 2 and `(5, 2)` slot 1. The flood starts at
+  `(5, 2)` and ends on `(0, 2)`, and 0 stays.
 
 ---
 
@@ -536,7 +603,8 @@ equal sides (§6.2.1).
 
 The §7 batch is structurally identical to §5.3 — same BMOP, same
 `uvs=true` slot. The only difference is the input set (the §6-flagged
-edges, which are a different set than §5's). A corner that the first
+edges, which are a different set than §5's). §6.4 says which vertex of each
+component stays. A corner that the first
 batch blended and that the second reaches is blended again, so an odd
 byte-colour channel can go down by one even where the corners agree
 ([`COLLAPSE.md`](COLLAPSE.md) §6.3). The two batches could in
@@ -876,6 +944,9 @@ the same vert. What a comparison has to take into account:
   fires *first* on a loop or on the next loop reached by the radial step.
   §6.3 has cases where the order decides whether a corner is clipped in this
   call, and §6.1 has one where it decides which of two corners is.
+- **Slots.** The order in which §6 makes elements, and the free slots that they take, can
+  decide which vertex stays (§6.4). Compare meshes that have free slots, and ones where the
+  first collapse frees some.
 - **Rounding in the fold gap.** At `dist = 0` the rounding of the normalisation
   decides which folds are clipped, so follow §4 exactly. At an ordinary `dist`, keep
   test corners away from a gap of exactly `dist`.
