@@ -147,13 +147,13 @@ For a cut that lands on a **shared** interior edge of two faces, the midpoint is
 created **once** (by the single kernel edge-split) and is seen by both adjacent
 faces' loop cycles, so the two faces stay welded across the midpoint — the same
 crack-free shared-midpoint property as [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md)
-§2. Both faces simply gain the midpoint as a flat rim corner; neither is
+§2. Both faces simply gain the midpoint as a rim corner; neither is
 re-split.
 
 Bisect-edges is also **non-manifold-safe** by construction: because it never
 inspects a face's loop cycle to choose a re-split, an edge with three or more
 incident faces (a non-manifold "book spine") is split exactly like a manifold
-one. Every radial face around the spine gains the shared midpoint as a flat
+one. Every radial face around the spine gains the shared midpoint as a
 corner, the radial cycle is preserved by the kernel split, and no per-face
 dispatch — which would have to make an arbitrary choice about *which* faces to
 connect across — is ever run. This is one place bisect-edges is strictly more
@@ -195,8 +195,8 @@ created for the piece `v_a–m`. This is exactly the split-edge-make-vert Euler
 operator of [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3.1 and §3.2 — including
 its radial-cycle preservation: every loop of every face incident to `e` is
 duplicated so the face's loop cycle now reads `... v_a → m → v_b ...` with `m` a
-new flat corner. The difference from subdivide-edges is purely what happens
-*next*: bisect-edges does nothing next.
+new corner, flat if `0 < t < 1` on an edge of nonzero length. The difference from
+subdivide-edges is purely what happens *next*: bisect-edges does nothing next.
 
 The new vert `m`, the retained half `e`, and the new half `e_new` are all tagged
 so the output buffer (§1) can collect them. (There is no separate "inner"
@@ -210,7 +210,7 @@ edge's first stored endpoint `v_a`. Each new vert is placed from the one before 
 so its position is the chord's at `t_i` up to rounding. This is precisely the
 multi-cut per-edge split of [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3.3, invoked
 once per named edge.
-All `N` midpoints sit as flat corners on every incident face's rim; none is connected
+All `N` midpoints sit as corners on every incident face's rim; none is connected
 into any interior. The `edge_percents` map is not read when `N ≠ 1` (§1).
 
 ### 3.3 What is deliberately absent
@@ -233,7 +233,7 @@ After bisecting a list of edges at `cuts = N`:
 - **Edges:** `+N` per cut edge — each edge is split into `N + 1` segments, i.e.
   the original edge plus `N` new halves. No interior edges are ever added.
 - **Faces:** **unchanged.** Every face keeps its identity and its per-face
-  customdata; it merely gains one flat rim corner per (cut edge, cut) incidence.
+  customdata; it merely gains one rim corner per (cut edge, cut) incidence.
   A face bordered by `k` of its edges being cut at `cuts = N` grows from an
   `n`-gon to an `(n + kN)`-gon.
 
@@ -269,7 +269,7 @@ split-face-make-edge calls, `ΔF = 0` always.
   segments. There is no face to leave un-split, so the result is unambiguous;
   the wire-edge case is in fact the *purest* expression of the operator.
 - **A loose / boundary edge of a single face.** The face gains the midpoint as a
-  flat rim corner and is otherwise untouched — exactly the §2 picture.
+  rim corner and is otherwise untouched — exactly the §2 picture.
 - **A non-manifold edge** (three or more incident faces). Split once; the shared
   midpoint is seen by every radial face's loop cycle (§2). No per-face dispatch
   runs, so there is no ambiguity about which faces to connect — the case that
