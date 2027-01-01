@@ -2647,7 +2647,11 @@ that referenced `v_kill` now references `v_target`.
 **Returns / identity.** Always returns `v_target`; there is no failure return.
 `e_kill`, the loops on it, every edge merged in step 3.3 and every face killed
 in step 4 are freed. `v_target` keeps its position and attributes: JVKE blends
-nothing.
+nothing. It makes no element, and everything that stays keeps its slot. Slots are freed in
+the order of the steps: `e_kill`, the merged edges in the order of their rounds, the
+degenerate faces, and `v_kill` if `delete` is set. The list leaves out the slots of loops.
+[`operators/CREATE_CONE.md`](operators/CREATE_CONE.md) §3.2
+follows a whole ring through it.
 
 **Inverse.** No single inverse; collapse is generally lossy. (Its conceptual
 opposite is a vertex split followed by edge creation.)

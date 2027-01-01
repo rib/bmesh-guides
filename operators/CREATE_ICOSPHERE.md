@@ -458,8 +458,7 @@ edge/grid traversal order, which is an implementation detail. An implementation
 that mints the same vertex set in a different order is **topologically correct**
 and differs from the reference *only* on this unpinned axis — the same
 allocator/traversal-artifact caveat as create-uvsphere's `verts.out`
-(CREATE_UVSPHERE.md §8.2) and create-cone's collapsed-ring `verts.out`
-(CREATE_CONE.md §8.2). Pin the survivor **set** (count, position multiset) if/when
+(CREATE_UVSPHERE.md §8.2). Pin the survivor **set** (count, position multiset) if/when
 needed, never the slot order.
 
 ---

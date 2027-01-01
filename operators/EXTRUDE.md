@@ -1369,11 +1369,27 @@ This is not the vertex collapse of the dissolve operators
 ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.6).
 
 **When a face is removed.** A collapse removes a face left with fewer than three
-corners. Here that is always a refused wall whose two lower verts have both
-collapsed, so it stands between two joined walls on one surround. After the
-second collapse the refused wall has two sides: the copy of its boundary edge, and
-the moved edge, which also carries the surround. The moved edge is merged into the
-edge the lookup finds, and the wall is removed after that. Three results follow:
+corners. If every surround has at least three corners and visits no vert twice, that
+is always a refused wall whose two lower verts have both collapsed, so it stands
+between two joined walls on one surround. After the second collapse the refused wall
+has two sides: the copy of its boundary edge, and the moved edge, which also carries
+the surround. The moved edge is merged into the edge the lookup finds, and the wall is
+removed after that. Under the same condition one collapse removes at most one face.
+
+A surround that is a 2-gon can be removed in the same collapse as the refused wall
+beside it. Let it lie on two parallel edges between `u` and `v`, with a triangle of
+the region on each, and with the other edges of both triangles in `edges_exclude`.
+Each triangle runs along its edge in the opposite direction to the surround, and
+both winding flags are clear. The surround's stored normal is zero, so the gate
+picks both walls. One joins, and the other then shares both verticals with the
+surround and is refused. Each of the two faces has four corners, `u`, `v` and their
+copies. The first collapse leaves both on the same three verts, and the second
+removes both. They are freed in the order of
+[`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.5 step 4, here the
+surround and then the wall, whichever wall was built first. So the next new face
+takes the slot of the wall.
+
+Where a surround of three or more corners stays, three results follow:
 
 - *The surround goes to the edge the lookup finds*, even if the refused wall was on
   another. In the example at the end of §7.3, add a closed tetrahedron to the

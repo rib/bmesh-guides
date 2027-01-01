@@ -48,7 +48,7 @@ The operator emits one output slot:
 
 | Output slot | Type | Meaning |
 |---|---|---|
-| `verts.out` | a vertex element buffer | **Every** surviving vertex the operator created — the `u_segments · (v_segments − 1)` interior ring vertices plus the two pole vertices (§6). The created edges and faces are not surfaced; a caller iterates the verts' incidence for them. The **slot order is not a clean semantic contract**: the sphere is built by sweeping and then merging coincident vertices, and the merge recycles storage slots into a deterministic-but-fragile permutation — the same allocator-artifact caveat as create-cone's collapsed-ring `verts.out` (CREATE_CONE.md §8.2). Pin the survivor *set* (count, positions, exactly-two poles), not the slot order (§8.2). |
+| `verts.out` | a vertex element buffer | **Every** surviving vertex the operator created — the `u_segments · (v_segments − 1)` interior ring vertices plus the two pole vertices (§6). The created edges and faces are not surfaced; a caller iterates the verts' incidence for them. The **slot order is not a clean semantic contract**: the sphere is built by sweeping and then merging coincident vertices, and the merge recycles storage slots into a deterministic-but-fragile permutation. Pin the survivor *set* (count, positions, exactly-two poles), not the slot order (§8.2). |
 
 Like the other primitive constructors, create-uvsphere carries the framework's
 "calculate normals" and "flush selection" run flags; neither is part of the
@@ -458,7 +458,7 @@ formulas below `u = 3` or `v = 2`.)
   points) but every face is zero-area. Pathological; a parity implementation must
   not crash, but the exact resulting topology and the UVs (where `z / len` is
   `0 / 0`) are a **don't-care**, the same stance as create-circle's `radius = 0`
-  §4 / §7 and create-cone's double-apex spindle §7.
+  §4 / §7.
 
 - **Negative `radius`.** Places every vertex at `−radius` along its local
   direction — a point reflection of the sphere through the origin, which (being a
@@ -563,8 +563,7 @@ reference operator builds the sphere by sweeping a meridian and then running a
 vertex-merge pass to fuse the pole duplicates and close the seam (§2.2, §3); that
 merge **frees** the redundant duplicate vertices and recycles their storage slots,
 permuting the surviving order into a deterministic-but-fragile arrangement that
-depends on the vertex pool's free-slot recycling — exactly the allocator artifact
-documented for create-cone's collapsed-ring `verts.out` (CREATE_CONE.md §8.2).
+depends on the vertex pool's free-slot recycling.
 
 An implementation that mints the lattice directly (§2.2, §5) and emits a clean
 pole-then-rings order is **topologically correct** and differs from the reference
@@ -572,8 +571,7 @@ pole-then-rings order is **topologically correct** and differs from the referenc
 identical `verts.out` slot order is explicitly required; otherwise treat the
 sphere's slot order as a don't-care and pin the survivor **set** by
 position/topology (count `u·(v − 1) + 2`, the position multiset, and the two pole
-positions present exactly once each), exactly as create-cone's collapsed case
-already does.
+positions present exactly once each).
 
 ---
 
