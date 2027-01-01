@@ -433,8 +433,8 @@ it the diagonal of a wire vertex divides by zero, and a vertex whose faces are a
 region gets the diagonal of a rim vertex. If the vertex is on an unselected one-face edge, its
 equation has the length terms of §3.2 as well, and it can move with both factors at zero.
 
-> A binding has to set the face selection flags before the call, and should clear those of the
-> edges, which §6.2 reads.
+> Before the call, a binding has to set the selection flags of the region's faces and of the
+> selected edges, which §6.2 reads, and clear those of all other faces and edges.
 
 ---
 
@@ -718,19 +718,29 @@ outside the region with four unselected one-face edges of length 2. Each row of 
 next to a locked vertex can do the same: its cotangents are squared in that vertex's equation (§3.2) and
 again in `Mᵀ M`.
 
-**A very short rim edge.** An unselected one-face edge just over the length limit pins nothing. Its terms
-are far larger than the rest only where they are unscaled (§3.2): in the equation of a free vertex outside
-the region, or of a locked one. An edge of length `1.1e-5` then puts entries near `1e10` in `M`, beside ones
-near `1`. In `Mᵀ M` they are squared. A solver that exchanges rows to put the largest entry on the diagonal,
+**A very large unscaled term.** The factors scale the terms of a free vertex in the region by its own sums,
+which keeps them moderate. The unscaled terms of §3.2 can be many orders of magnitude larger than the rest
+of `M`, in two ways:
+
+- **A very short rim edge**: an unselected one-face edge just over the length limit, which pins nothing. Its
+  terms are unscaled in the equation of a free vertex outside the region, or of a locked one. An edge of
+  length `1.1e-5` then puts entries near `1e10` in `M`, beside ones near `1`.
+- **A sliver in the region at a locked interior vertex.** The row of that vertex multiplies each weight by
+  the weight sum, which squares a large cotangent. Two vertices `0.0128` apart, in faces about 1,000 across,
+  gave an entry near `7e14` beside ones from `1` to `30`.
+
+In `Mᵀ M` these entries are squared. A solver that exchanges rows to put the largest entry on the diagonal,
 without scaling the system first, can then lose most of its digits. BMesh's solver does this. Its result can
 be far from the exact solution of its own equations, which changes the edges that the gate of §7.1 reverts.
+Without row exchanges, or with the system scaled so that its diagonal is near 1, the same factorisation
+stays close to the exact solution. The loss depends on the order of elimination, so many meshes with such a
+term do not show it.
 
-Take two triangles outside the region that meet at one end of such an edge, with every vertex free and both
-factors zero. All coordinates are under 1. BMesh's solved positions are off by up to `0.58`. The gate
-then reverts an edge at the shared vertex, which stays where it was. The exact solution passes the gate there
-and puts that vertex within `2e-5` of the origin. Without row exchanges, or with the system scaled so that
-its diagonal is near 1, the same factorisation is within `1e-5`. The loss depends on the order of elimination,
-so most meshes with such an edge do not show it.
+For the short edge, take two triangles outside the region that meet at one end of it, with every vertex free
+and both factors zero. All coordinates are under 1. BMesh's solved positions are off by up to `0.58`. The
+gate then reverts an edge at the shared vertex, which stays where it was. The exact solution passes the gate
+there and puts that vertex within `2e-5` of the origin. In the mesh with the sliver, BMesh's solve is so far
+off that the gate reverts five vertices that should move.
 
 ---
 
@@ -771,10 +781,12 @@ measures, both taken from one implementation with `preserve_volume` off, tell ro
   of elimination can show. A singular matrix is over it. The first measure can miss these, since both runs
   lose the same digits.
 
-Neither measure sees the loss beside a very short rim edge (§9). The first changes only the weights, and the
-second assumes a solver that loses no more than the scaled matrix makes it lose. In 20,000 random meshes, one
-differed from BMesh for this reason with both measures under the tolerance: a position was off by `4e-3`,
-24 times the tolerance. To confirm such a case, solve BMesh's equations exactly and see which side is off.
+Neither measure sees the loss from a very large unscaled term (§9). The first changes only the weights, and
+the second assumes a solver that loses no more than the scaled matrix makes it lose. In 40,000 random meshes,
+two differed from BMesh for this reason with both measures under the tolerance. One had a short rim edge, and
+a position was off by 24 times the tolerance. The other had a sliver at a locked interior vertex, and five
+vertices that should move stayed. To confirm such a case, solve BMesh's equations exactly and see which side
+is off.
 
 Step 2 needs no such allowance.
 
