@@ -1035,7 +1035,7 @@ component collapses to *one* centroid survivor.
 - **pointmerge** ([`POINTMERGE.md`](POINTMERGE.md)) is the
   forced-merge sibling: it fuses one *vertex* set to one *caller-
   supplied* point. Collapse fuses each connected component of an *edge*
-  set to that component's *centroid*. Both build a flat targetmap and
+  set to that component's *centroid*. Both build a targetmap and
   weld; they differ in how the survivor's position is chosen (caller
   point vs centroid) and in what scopes the merge (a vertex set vs an
   edge set's connectivity).

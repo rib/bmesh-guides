@@ -289,10 +289,10 @@ its Euler-operator core:
     makes them diverge), the `dist` squared-distance threshold, the order
     of the spatial search and the survivor it leads to (the member closest to a
     centre that counts the starting vert twice; the seed in connected mode), the
-    `keep_verts` protected-survivor set, and the **self-mapping omission** rule
-    (survivors and lone verts are *absent* as keys, never written as `v → v`)
-    that keeps the map flat for weld-verts. A pure query operator: it adds no
-    Euler operator and leaves the mesh unchanged. Cross-links
+    `keep_verts` protected-survivor set, the rule that leaves survivors and lone
+    verts out of the map, and what a vert listed more than once does to it. A
+    pure query operator: it adds no Euler operator and leaves the mesh
+    unchanged. Cross-links
     [`WELD_VERTS.md`](operators/WELD_VERTS.md) where the map is consumed.
 
 16. **[`REMOVE_DOUBLES.md`](operators/REMOVE_DOUBLES.md)** — the
@@ -304,9 +304,8 @@ its Euler-operator core:
     `use_connected`), the three omissions (no `keep_verts` input, no `targetmap`
     output, and no `use_centroid`, so the survivor keeps its own unmoved
     position), the direct plumbing of find-doubles' arrows into the weld's
-    input slot (which gives the flat-map guarantee for free), the empty-map
-    no-op, and why survivor *position* becomes observable in the composed
-    mesh. Cross-links [`FIND_DOUBLES.md`](operators/FIND_DOUBLES.md) and
+    input slot, a vert listed more than once, the empty-map no-op, and why
+    survivor *position* becomes observable in the composed mesh. Cross-links [`FIND_DOUBLES.md`](operators/FIND_DOUBLES.md) and
     [`WELD_VERTS.md`](operators/WELD_VERTS.md) for the two halves.
 
 17. **[`POINTMERGE.md`](operators/POINTMERGE.md)** — the **pointmerge**

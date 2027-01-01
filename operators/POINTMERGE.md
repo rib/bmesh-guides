@@ -46,7 +46,7 @@ Pointmerge's parameter surface is **two slots**, both inputs:
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `verts` | vert set | (required) | The verts to merge. **All** of them fuse into a single survivor — there is no proximity test, so membership is by inclusion in this set alone. A vert outside the set is never touched. |
+| `verts` | vert set | (required) | The verts to merge. **All** of them fuse into a single survivor — there is no proximity test, so membership is by inclusion in this set alone. A vert outside the set is never touched. The set is given as a list, and a repeat in it counts (§5). |
 | `merge_co` | vec3 | (required) | The world-space point the survivor is moved to **before** the weld runs. This is the one position pointmerge writes; the non-survivors are deleted, so their positions are discarded. |
 
 The mapping to weld-verts is direct and total: pointmerge synthesises a
@@ -120,7 +120,8 @@ is written onto the survivor's position before the weld; weld-verts' only knob
 
 The net delta is **weld-verts'** delta ([`WELD_VERTS.md`](WELD_VERTS.md) §2)
 driven by a *fully connected* many-to-one map: the number of verts removed is
-exactly `(input verts) − 1` (every input vert but the survivor). Whether any
+the number of different input verts less one (every input vert but the survivor), if the input
+lists the survivor once. If it lists it again, the survivor goes too (§5). Whether any
 faces or edges survive depends entirely on how much of the input set was joined
 to outside geometry — a face all of whose corners are input verts vanishes; an
 edge between two input verts collapses. None of this is special to pointmerge; it
@@ -135,7 +136,8 @@ survives, and it is deliberately the simplest possible rule:
 
 - **The survivor is the first vert in the input set's iteration order.** Walk
   the `verts` slot; the first vert encountered becomes the survivor. Every
-  subsequent vert is mapped onto it.
+  subsequent vert is mapped onto it. There is no check for the survivor itself: a second copy
+  of it in the input gives the entry `s → s` (§5).
 
 - **The merge point is written onto that survivor immediately.** As the survivor
   is identified, its position is overwritten with `merge_co`. This happens *as
@@ -163,10 +165,7 @@ if all of them were, and selected if any was.
       survivor = a (first)        a's position := m
       b -> a   c -> a   d -> a    (the map; a omitted as a key — it is the value)
 
-   The map is FLAT by construction: every value is `a`, and `a` is never a key.
-   So it satisfies weld-verts' flat-map invariant (WELD_VERTS.md §1.1) for free,
-   exactly as find-doubles' emission does (FIND_DOUBLES.md §6) — but pointmerge
-   gets it from the trivial structure of the map, not from an omission rule.
+   Every value is `a`. `a` is a key only if the input lists it again.
 ```
 
 ---
@@ -211,6 +210,15 @@ behaviour. For the full surgery catalogue see
   with one input vert is a **pure move**: the vert relocates to `merge_co` and
   nothing else changes. This is the one case where pointmerge mutates geometry
   without removing anything.
+
+- **The survivor listed twice.** For `[s, a, s]` and `[s, s, a]` the map is `s → s`, `a → s`.
+  The weld deletes every key, so `s` and `a` both go, with every edge and face at either of
+  them ([`WELD_VERTS.md`](WELD_VERTS.md) §7). `[s, s]` deletes `s` in the same way. It is not
+  the pure move that `[s]` is. If a face visits `s` on two corners that are not neighbours,
+  BMesh usually does not return.
+
+- **Another vert listed twice.** `[s, a, a]` maps `a` onto `s` twice. Both entries say the same,
+  and the result is that of `[s, a]`.
 
 - **Two input verts joined by an edge.** The survivor is the first; the second
   maps onto it; the edge between them collapses to zero length and is reaped
@@ -315,6 +323,10 @@ Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
   elsewhere: the vert relocates, no element is removed (§5). The lower-bound
   contrast that isolates the move-to-target step from the weld surgery.
 
+- **A vert listed twice.** The survivor twice, with the copies together and apart, with no
+  other vert, and loose. Another vert twice. Each on a face and on wire edges, with merged
+  verts that are neighbours on the face and that are not (§5).
+
 - **Disconnected-island merge.** Input verts drawn from two unconnected islands
   (e.g. `loose_verts` or `bowtie`): both fuse into the single survivor regardless
   of connectivity, which no remove-doubles connected-mode run could reach. Pins
@@ -345,9 +357,8 @@ relocates its survivor).
 
 - **find-doubles** ([`FIND_DOUBLES.md`](FIND_DOUBLES.md)) is the map *builder*
   the doubles family uses. Pointmerge bypasses it entirely — there is no
-  proximity scan — but produces a map of the same flat shape (every value the
-  one survivor, the survivor never a key), satisfying weld-verts' flat-map
-  invariant by construction rather than by find-doubles' omission rule (§3).
+  proximity scan. Its map has one value, the survivor, which is a key only if the input
+  lists it twice (§5).
 
 - **collapse** ([`WELD_VERTS.md`](WELD_VERTS.md) §11) welds an edge's two
   endpoints together — the two-input-vert pointmerge case, but keeping the

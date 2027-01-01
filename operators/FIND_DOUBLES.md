@@ -36,8 +36,8 @@ map slot. The input mesh is unchanged on return.
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `verts` | vert set | (required) | The candidate verts to dedup. Only these verts are considered; a vert outside this set is never a source and never a target, even if it sits exactly on top of an input vert. |
-| `keep_verts` | vert set | empty | A subset of "protected" verts that may be chosen as survivors but are **never** mapped away. A keep-vert always maps to itself (so it can absorb others) and is never the *key* of a map entry. See §5. |
+| `verts` | vert set | (required) | The candidate verts to dedup. Only these verts are considered; a vert outside this set is never a source and never a target, even if it sits exactly on top of an input vert. A vert can be listed more than once, and each copy counts (§6.1). |
+| `keep_verts` | vert set | empty | A subset of "protected" verts that may be chosen as survivors but are **never** mapped away. A keep-vert always maps to itself (so it can absorb others) and is never the *key* of a map entry, even if `verts` lists it twice. See §5. |
 | `dist` | float | (required) | The merge distance. Comparisons are made on squared distance against `dist²` to avoid the square root. The boundary depends on the mode: the spatial pass merges a vert at exactly `dist` (`<= dist²`, §3.1), and the connected pass does not (`< dist²`, §4.1). The connected pass uses `dist²` only, so the sign of `dist` has no effect there. In the spatial pass a negative `dist` merges nothing, except where rounding hides it (§3.1). |
 | `use_connected` | bool | `false` | When clear, proximity is judged purely spatially over all input verts (the §3 k-d tree pass). When set, two verts merge only if they are within `dist` **and** reachable from one another along the mesh's incidence — both across incident edges *and* across the non-edge-adjacent corners of incident n-gon faces — with every step staying within `dist` of the cluster origin (the §4 connected pass). |
 
@@ -45,10 +45,9 @@ The operator emits one output slot:
 
 - `targetmap.out` — a **mapping** slot (vert → vert, the `MAP_ELEM` map kind,
   [`../BMESH.md`](../BMESH.md) §8 on the operator system and slots). Each entry `(v_src → v_tar)`
-  records that `v_src` should weld onto `v_tar`. **A vert maps to itself by
-  omission**, not by an explicit self-entry: a survivor (and any unmatched
-  vert) has *no* key in the map. See §6 for the exact emission rule, which is
-  the single most error-prone part of the contract.
+  records that `v_src` should weld onto `v_tar`. A survivor or an unmatched vert
+  has no key in the map, unless `verts` lists it more than once (§6.1). See §6 for
+  the exact emission rule.
 
 What is deliberately *not* here, by contrast with weld-verts: no
 `use_centroid` (find-doubles never moves a vert; survivor position is whatever
@@ -90,12 +89,11 @@ its own one-member cluster with itself as the survivor), each cluster emits
 `(input verts) − (number of clusters)` — exactly the number of verts that get
 welded away.
 
-Crucially, the survivors form a set disjoint from the keys: no survivor is ever
-a key, and no key is ever a value. This is the **flat-map invariant** that
-weld-verts relies on — weld-verts does *not* chase chains
-([`WELD_VERTS.md`](WELD_VERTS.md) §7), so find-doubles must guarantee that
-every value it emits is a *final* survivor, never itself a duplicate of some
-third vert. §4 and §6 are written to preserve exactly this.
+If `verts` lists no vert twice, the map is flat: no survivor is a key, and every value is a
+vert that stays. Weld-verts does not follow chains ([`WELD_VERTS.md`](WELD_VERTS.md) §7), so
+each cluster then ends at its survivor. A vert listed twice breaks this. It can map onto
+itself, or onto a vert that maps onto a third, and the map has to be passed on that way. §6.1
+gives each case. The count above is then of copies, not of verts.
 
 ---
 
@@ -260,7 +258,8 @@ whether its slot is empty or holds its own index, is a **seed**. Flood from it:
 3. While the stack is not empty, pop a vert `c` and go through its candidate neighbours (the
    two stepping modes below). Claim a candidate `o` if it is an input vert, its slot is empty
    and its squared distance to the origin is `< dist * dist`: set `target[o] = i` and push
-   `o`. The test is strict, unlike the spatial pass's `<=` (§3.1).
+   `o`. The test is strict, unlike the spatial pass's `<=` (§3.1). If the input lists `o`
+   more than once, its slot here is that of the first copy (§6.1).
 
 **The seed's own slot** is filled only when the flood claims the seed itself. The seed is a
 candidate like any other vert, at distance 0:
@@ -449,7 +448,7 @@ never be welded away. The editor uses it so that, when merging a new piece onto
 an existing model, the existing model's verts are the ones that survive.
 
 Each keep-vert's slot is set to its own index before any search, and no step changes such a
-slot:
+slot. If the input lists the vert twice, this goes for both copies:
 
 - **A keep-vert is never a key.** The emission rule of §6 skips a slot that holds its own
   index.
@@ -500,18 +499,79 @@ map. For each input vert `i` with mesh handle `v_i`:
    targetmap.out = { a -> b, c -> b }
 ```
 
-The two **omission** cases — `-1` and self-index — are the crux of the
-contract. The map is *sparse over survivors*: a survivor is identified by its
-*absence* as a key, not by a `v → v` self-entry. Weld-verts depends on this:
-were a survivor to appear as a `v → v` key, weld-verts would try to weld it onto
-itself and the edge / face passes would treat its own edges as collapsing
-([`WELD_VERTS.md`](WELD_VERTS.md) §5.1) — a bug. Find-doubles guarantees the
-map carries only genuine non-survivor → survivor arrows.
+A survivor is told by its absence as a key. Do not write a `v → v` entry for it: weld-verts
+deletes every key, so it would delete the survivor too ([`WELD_VERTS.md`](WELD_VERTS.md) §7).
+
+The rule compares indices, not verts. If the input lists a vert twice, the slot of one copy
+can hold the index of the other, and the entry emitted for it is `v → v`. Emit it. BMesh
+does, and the weld then deletes the vert.
 
 If clustering found no duplicates at all (every slot is `-1` or holds its own
 index), the map is empty. An empty map welded by
 weld-verts is a no-op ([`WELD_VERTS.md`](WELD_VERTS.md) §7), so remove-doubles
 on an input with nothing within `dist` leaves the mesh unchanged.
+
+### 6.1 A vert listed more than once
+
+Nothing removes repeats from `verts`. Each copy has an index and a slot of its own. The
+examples use verts `a`, `b`, `c` and `d` at `x` = 0, 0.5, 1 and 1.5, with `y` and `z` 0. Edges
+join each to the next, and `dist` is 0.75, so each reaches only the ones beside it.
+
+**In the spatial mode** every copy is a point of the tree, all at one place. A search
+normally finds them together, and each counts in the centre of §4.4:
+
+| The vert | Example | Map | After the weld |
+|---|---|---|---|
+| survives a cluster | `[a, a, b]`, `[a, b, a]` | `a → a`, `b → a` | `a` and `b` are both deleted |
+| has no other vert in reach | `[b, b]` | `b → b` | `b` is deleted |
+| is merged onto another | `[a, b, b]` | `b → a` twice | as for `[a, b]` |
+| is a keep-vert | `[a, a, b]`, keeping `a` | `b → a` | as for `[a, b]` |
+
+In the first two rows the survivor is the copy with the lowest index, and every other copy
+maps onto it. The copies can also decide which vert survives. In `[b, b, a]` the search starts
+from `a`, which counts twice for that, and `b` counts twice by its copies. Both are equally
+far from the centre, so the lower index wins and the map is `a → b`, `b → b`. The start
+matters: with the same row along `-x`, `[a, b, b]` starts from `b` and gives `a → b`, `b → b`.
+
+**Copies in different clusters.** Rounding can skip one copy and not another, because
+they are different nodes of the tree (§3.1). The copies can then go to different clusters,
+and the map holds two entries with one key and different values. One copy can also survive its
+cluster while the other is merged elsewhere, which makes a chain. Find-doubles emits both
+entries. Remove-doubles welds with one of them, chosen as follows:
+
+- Go through the entries in input order. Keep the values of each key in a list, and put each new
+  value at the front.
+- After entry 4, 9, 13, 28, 51, 99, 193, 391, 774, 1540, 3075, 6157, 12309, 24579, 49153, 98326,
+  196611, 393232, 786438, 1572877, 3145740, 6291463, 12582945, 25165851, 50331660 or 100663318
+  has been put in, reverse every list. Entries are counted from 1, and every one counts,
+  whatever its key.
+- When all are in, the front value is used.
+
+So of two entries the later one is used, unless an odd number of these counts lie between its
+own number and the size of the map, both included. Take entries 3 and 4 with one key. In a map
+of 4 to 8 entries the value of entry 3 is used, in one of 9 to 12 that of entry 4, and in one of
+13 to 27 that of entry 3 again.
+
+If the output of find-doubles goes to a separate weld instead, the choice is not fixed. BMesh
+then copies the entries in an order that depends on memory addresses.
+
+**In the connected mode** a flood can claim only the first copy of a vert. The slot of a later
+copy stays empty, unless the vert is a keep-vert. So no vert maps onto itself, and none has two
+arrows:
+
+- `[a, a, b]` and `[a, b, a]` give `b → a`, as `[a, b]` does.
+- `[b, b]` gives nothing, even if a face visits `b` twice. The flood then claims the first
+  copy, which is the seed.
+
+A later copy is still a seed, in its own place in the input, even if the first copy has been
+merged. From there it claims what it reaches and the earlier floods did not. Those verts map
+onto one that is itself a key, and the map is a chain:
+
+- `[a, b, b, c]` and `[a, b, c, b]` give `b → a`, `c → b`. The flood from `a` does not reach
+  `c`. The weld deletes `b` and `c`, and any face that had a corner at `c`
+  ([`WELD_VERTS.md`](WELD_VERTS.md) §7).
+- In `[a, b, d, b, c]`, `d` is a seed before the second `b` and claims `c` first. The map is
+  `b → a`, `c → d`.
 
 ---
 
@@ -560,8 +620,8 @@ Cases worth calling out:
   merged onto. (Remove-doubles' caller is responsible for putting every vert it
   wants deduped into the input set.)
 
-- **Self-mapping never emitted.** A survivor is omitted from the map, never
-  written as `v → v` (§6). This is what keeps the map flat for weld-verts.
+- **A survivor is not a key.** It is left out of the map (§6). Only a vert that the input
+  lists more than once can map onto itself (§6.1).
 
 - **Find-doubles never modifies topology.** On return the mesh is bit-for-bit
   the same; only the output map slot is populated. Any visible change happens
@@ -594,7 +654,8 @@ fn find_doubles(mesh: &Mesh, params: FindDoublesParams) -> TargetMap {
         // §4 — connected flood, distance measured to the seed origin with a
         // STRICT test (`< dist_sq`), unlike the spatial pass's `<= dist_sq`.
         // Only the square of `dist` is used, so its sign has no effect.
-        let index_of = build_vert_to_index(verts); // vert handle -> input idx
+        // Vert handle -> input index, that of the first copy of a repeated vert (§6.1).
+        let index_of = build_vert_to_index(verts);
         let mut stack: Vec<usize> = Vec::new();
         for i in 0..n {
             if target[i] != -1 && target[i] != i as isize {
@@ -649,7 +710,8 @@ fn find_doubles(mesh: &Mesh, params: FindDoublesParams) -> TargetMap {
         if t == -1 || t == i as isize {
             continue;
         }
-        map.insert(verts[i], verts[t as usize]); // v_src -> v_tar
+        // v_src -> v_tar. Keep an entry whose key is there already, or is the value (§6.1).
+        map.insert(verts[i], verts[t as usize]);
     }
     map
 }
@@ -811,8 +873,8 @@ weld-verts pass.
 
 Find-doubles' observable output is the **map**, not a mesh. Two implementations
 are compatible iff, for every `(verts, keep_verts, dist, use_connected)` and
-input mesh, they produce the **same target map** — the same set of
-`(v_src → v_tar)` arrows, judged by vertex *identity* under the canonical
+input mesh, they produce the **same target map** — the same
+`(v_src → v_tar)` arrows, repeats included, judged by vertex *identity* under the canonical
 position bucketing ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)).
 
 Two subtleties make the comparison sharper than "same map":
@@ -827,8 +889,8 @@ Two subtleties make the comparison sharper than "same map":
   Equal distances, coincident verts, overlapping clusters and one-sided reach then agree too.
 
 Because find-doubles never mutates the mesh, the most direct A/B comparison is
-to **read back the two `targetmap` slots and compare them as vertex-pair sets**,
-canonicalised by position. A second, *coarser* comparison that needs no map
+to **read back the two `targetmap` slots and compare them as sorted lists of vertex
+pairs**, canonicalised by position, so that two equal arrows count as two. A second, *coarser* comparison that needs no map
 read-back is available by composition: run find-doubles **then** weld-verts on
 both sides and compare the resulting meshes ([`WELD_VERTS.md`](WELD_VERTS.md)
 §10) — i.e. compare the **remove-doubles outcome**. The composed comparison is
@@ -897,9 +959,11 @@ Strong A/B cases to cover (building on
 - **Empty result is a no-op.** All input verts separated by more than `dist`:
   the map is empty; the composed remove-doubles leaves the mesh unchanged.
 
-- **Self-mapping omission.** Any cluster: assert the survivor is **absent** as a
-  key in the read-back map (not present as a `v → v` entry). Directly pins the
-  §6 omission rule that weld-verts depends on.
+- **Survivor left out.** For any cluster of verts listed once, the survivor is not a key in
+  the map (§6).
+
+- **A vert listed twice.** Each list of §6.1, in both modes, with the entries of the map
+  compared as a sorted list, so that two equal ones count as two. Random lists with repeats.
 
 The map read-back path (compare the `targetmap` arrows directly) and the
 connected-vs-spatial divergence case together exercise the two axes unique to
@@ -911,9 +975,9 @@ find-doubles: the sparse-survivor map shape, and the two proximity models.
 
 - **weld-verts** ([`WELD_VERTS.md`](WELD_VERTS.md)) is the consumer. Find-doubles
   produces the `targetmap`; weld-verts performs the surgery. Find-doubles is
-  responsible for the flat-map invariant weld-verts assumes (every value is a
-  final survivor, never itself a key — §2, §6); weld-verts is responsible for
-  everything that happens *to* the mesh once the map exists.
+  responsible for a flat map when `verts` has no repeats (§2), and for the entries of §6.1
+  when it has; weld-verts is responsible for everything that happens *to* the mesh once the
+  map exists.
 
 - **remove-doubles** is the composition `find_doubles` → `weld_verts`. It is the
   single most common caller and the reason find-doubles exists as a separable

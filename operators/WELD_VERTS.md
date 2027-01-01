@@ -58,8 +58,9 @@ is *both* a key and a value (a chained map). The operator does **not** resolve c
 transitive map lookup; each lookup is direct-once. (The edge pass can apply the lookup again
 to an edge that it made itself, and so carry the edge along a chain. The face rebuild does
 not. See §5.1.1 and §7.) Each key maps to exactly one value (the map is single-valued on
-keys); many keys may share one value (many sources welding onto one survivor — the
-centroid-cluster case).
+keys). Remove-doubles can find two values for one key, and chooses one before the weld
+([`REMOVE_DOUBLES.md`](REMOVE_DOUBLES.md) §3). Many keys may share one value (many
+sources welding onto one survivor — the centroid-cluster case).
 
 ---
 
@@ -723,8 +724,8 @@ Cases worth calling out because they are easy to get wrong:
   Topology, slots and flags are fixed by the map and by how the mesh is stored, free slots
   and the room in the edge pool included (§5.1.1). The order of the pairs in the map has no
   effect. With `use_centroid`, the position of `c` is not fixed in BMesh, and §3.3 says which
-  one to use. Callers that want `a` and `b` both at `c` must map both to `c`. Remove-doubles
-  and find-doubles do.
+  one to use. Callers that want `a` and `b` both at `c` must map both to `c`. Find-doubles
+  does so unless its input lists a vert twice ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §6.1).
 
   Concretely, take the `pentagon` (corner ring `0-1-2-3-4`, ring edges
   `{0,1},{1,2},{2,3},{3,4},{4,0}`) under the chained map **`{0 → 1, 1 → 2}`** —
@@ -805,7 +806,9 @@ Cases worth calling out because they are easy to get wrong:
 
   Bridge-loops builds
   one when its two loops share a vertex that falls on the same rung
-  ([`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §8.2).
+  ([`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §8.2). Pointmerge and the spatial mode of
+  remove-doubles do so if their input lists a survivor twice
+  ([`POINTMERGE.md`](POINTMERGE.md) §5, [`REMOVE_DOUBLES.md`](REMOVE_DOUBLES.md) §5).
 
 - **Both endpoints of an edge welded together** (`{v1, v2}` with `v1 → v2`, or
   both `v1 → t` and `v2 → t`). The edge collapses to zero length: §5.1 marks it

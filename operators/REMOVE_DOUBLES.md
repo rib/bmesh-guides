@@ -41,7 +41,7 @@ What *this* document adds is the small set of facts that are true of the
 the two in sequence" without reading the seams: which parameters the wrapper
 exposes (and, pointedly, which it does **not**), how the map is plumbed
 directly into the weld rather than round-tripped, and the consequences of the
-two sub-operators' contracts meeting (the flat-map guarantee, the empty-map
+two sub-operators' contracts meeting (the shape of the map, the empty-map
 no-op, and the position-of-survivor question).
 
 In the operator taxonomy remove-doubles is a **destructive cleanup**: unlike
@@ -59,7 +59,7 @@ of them — forwarded unchanged to the clustering pass:
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `verts` | vert set | (required) | The candidate verts to dedup. Only these are considered for merging; a vert outside the set is never a source and never a target. Forwarded verbatim to find-doubles' `verts`. |
+| `verts` | vert set | (required) | The candidate verts to dedup. Only these are considered for merging; a vert outside the set is never a source and never a target. Forwarded verbatim to find-doubles' `verts`, repeats included (§5). |
 | `dist` | float | (required) | The merge distance. Squared-distance comparison; the at-exactly-`dist` boundary is mode-dependent ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §3.1 / §4.1). |
 | `use_connected` | bool | `false` | Selects the proximity model: spatial (§3) when clear, connected edge-flood (§4) when set. Forwarded verbatim. |
 
@@ -159,7 +159,7 @@ collapse onto `b`. Vertices `b` and `d` keep their original positions.*
 
 The net effect on element counts is **weld-verts'** delta
 ([`WELD_VERTS.md`](WELD_VERTS.md) §2) driven by **find-doubles'** map: the
-number of verts removed equals the number of map keys, which is
+number of verts removed equals the number of different map keys. If no vert is listed twice, that is
 `(input verts) − (number of clusters)` ([`FIND_DOUBLES.md`](FIND_DOUBLES.md)
 §2). Edges that spanned two now-merged verts collapse; faces that lose corners
 below the 3-distinct minimum are reaped. None of this is special to
@@ -195,13 +195,12 @@ This matters for parity in two ways:
 
 - **The same omission rule applies.** Because the arrows come from the same
   emission pass ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §6), survivors and lone
-  verts are **absent** as keys — never written as `v → v`. The weld therefore
-  receives a *flat* map (every value is a final survivor, never itself a key),
-  which is precisely the flat-map invariant weld-verts requires
-  ([`WELD_VERTS.md`](WELD_VERTS.md) §1.1, §7). Remove-doubles satisfies this
-  for free *because* it routes through find-doubles' emission; an
-  implementation that builds the map some other way must independently
-  guarantee flatness.
+  verts are not keys, and the map is flat as long as `verts` lists no vert twice. With a
+  repeat, the map can hold `v → v`, a chain, or two entries with one key
+  ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §6.1). Do not remove repeats from the input, and keep
+  `v → v` and chains in the map. If a key has two values, choose one by the rule given there,
+  over the full list of entries, before the weld, which takes one value per key. §5 says what
+  the weld makes of the map.
 
 A reasonable Rust shape (illustrative — the clustering body is find-doubles',
 not repeated here):
@@ -213,9 +212,11 @@ fn remove_doubles(mesh: &mut Mesh, params: RemoveDoublesParams) {
 
     // Run find-doubles' clustering (FIND_DOUBLES.md §3/§4/§4.4/§6),
     // but route each emitted arrow straight into the weld's input map
-    // instead of an output slot. The clustering is byte-for-byte the
-    // same routine find_doubles() uses — with the protected set EMPTY,
-    // because remove-doubles has no keep_verts input (§1.1).
+    // instead of an output slot. If the map gets two values for one key,
+    // it keeps the one chosen by FIND_DOUBLES.md §6.1 over all entries.
+    // The clustering is byte-for-byte the same routine find_doubles()
+    // uses — with the protected set EMPTY, because remove-doubles has no
+    // keep_verts input (§1.1).
     find_doubles_into(
         mesh,
         &params.verts,
@@ -304,6 +305,27 @@ catalogues see [`FIND_DOUBLES.md`](FIND_DOUBLES.md) §7 (clustering) and
 - **Duplicate face after merge.** If merging makes two faces' rebuilt corner
   rings coincide, the weld keeps the pre-existing face and drops the rebuilt
   duplicate ([`WELD_VERTS.md`](WELD_VERTS.md) §5.3). Inherited unchanged.
+
+- **A vert listed twice.** The result depends on the mode
+  ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §6.1):
+
+  | The vert | Spatial mode | Connected mode |
+  |---|---|---|
+  | survives a cluster | the whole cluster is deleted, with every edge and face at any of its verts | survives, as if listed once |
+  | has no other vert in reach | deleted, with every edge and face at it | stays |
+  | is merged onto another | merged, as if listed once | merged, and can take along verts that only it reaches |
+
+  For the spatial mode the table assumes that all copies end up in one cluster. Rounding can
+  separate them. One copy can then survive its cluster while the other is merged elsewhere,
+  which makes a chain, or the vert can have two targets
+  ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §6.1).
+
+  In the spatial mode the deleted vert is mapped onto itself
+  ([`WELD_VERTS.md`](WELD_VERTS.md) §7). If a face visits that vert on two corners that are not
+  neighbours, BMesh usually does not return. In the connected mode the verts taken along map
+  onto a vert that is itself deleted, so a face that had a corner at one of them goes too. An
+  edge from one of them to a vert that stays can end up on the first survivor
+  ([`WELD_VERTS.md`](WELD_VERTS.md) §5.1.1).
 
 - **No protected verts.** Unlike standalone find-doubles, remove-doubles has no
   `keep_verts` input (§1.1), so it cannot shield any vert from being welded
@@ -395,6 +417,9 @@ Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
 
 - **Empty result is a no-op.** All input verts separated by more than `dist`: the
   mesh is unchanged. The lower-bound contrast.
+
+- **A vert listed twice.** Each row of the table in §5, in both modes, on a face and on wire
+  edges, compared by slot.
 
 - **Non-manifold / degenerate inputs.** Run the cleanup over a bowtie or a
   loose-vert set to confirm the inherited weld behaviour (no special non-manifold

@@ -683,7 +683,7 @@ topology pins nothing about that axis — confirm the capture before relying on 
   ([`FIND_DOUBLES.md`](FIND_DOUBLES.md), [`REMOVE_DOUBLES.md`](REMOVE_DOUBLES.md))
   build their weld map by **proximity clustering**; mirror builds its weld map by
   the **seam test** instead (an analytic plane-distance predicate, not a spatial
-  search). Both feed weld-verts the same flat-map shape. Mirror's seam test is the
+  search). Both feed weld-verts a targetmap. Mirror's seam test is the
   reflection-specific analogue of find-doubles' clustering.
 
 - **symmetrize** is mirror's near-twin: rather than reflecting an arbitrary
