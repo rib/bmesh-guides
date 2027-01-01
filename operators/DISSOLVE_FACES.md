@@ -2729,18 +2729,14 @@ dissolve-faces, but with **different** marking predicates and
 The two passes share only the surgical primitive — `BM_vert_collapse_edge`
 — and not the candidate-selection logic.
 
-When `dissolve_limit` and `dissolve_degenerate` (the remaining two
-dissolve operators) land, they extend this family with:
+The other two dissolve operators choose what to remove by geometry:
 
 - **dissolve_limit** — input is faces / edges / verts of the entire
   mesh; the operator filters them to those whose dissolve would keep
   the mesh's geometry within a specified angle tolerance, then runs
   the appropriate dissolve. Layers a *geometric* filter on top of the
   three operators here.
-- **dissolve_degenerate** — input is the whole mesh; the operator
-  finds zero-length edges and zero-area faces and removes them via
-  cascading dissolves. Layers a *degeneracy detection* pass on top
-  of the three operators here.
-
-Both will be cross-linked from this document's §1 once their guides
-land.
+- **dissolve_degenerate** ([`DISSOLVE_DEGENERATE.md`](DISSOLVE_DEGENERATE.md)):
+  input is an edge set. The operator collapses the input edges shorter than a
+  tolerance and clips face corners folded back on themselves. It uses none of the three
+  operators here.

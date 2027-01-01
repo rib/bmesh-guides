@@ -209,21 +209,16 @@ its Euler-operator core:
     delimit-filter machinery on top.
 
 11. **[`DISSOLVE_DEGENERATE.md`](operators/DISSOLVE_DEGENERATE.md)** —
-    the **dissolve-degenerate** operation: numeric cleanup pass that
-    collapses input edges shorter than a `dist` tolerance and clips
-    loop ears whose collinearity error is within `dist`. The fifth
-    and final dissolve-family member, and the first *geometry-driven*
-    sibling — the input edge set is a candidate filter, the actual
-    work is gated by length / collinearity tests against vert
-    coordinates. Covers the three-phase structure (short-edge mark,
-    first batched `collapse`, ear-clip walk + second batched
-    `collapse`), the collinearity-error metric (unit-vector chord
-    length × shorter edge length), the per-shape ear surgery
-    (equal-length triangle / non-triangle, asymmetric incoming-shorter
-    / outgoing-shorter), and the caller-driven fixed-point loop
-    required for full convergence. Composes the existing `collapse`
-    BMOP and the `BM_edge_split` / `BM_face_split` Euler operators
-    rather than owning new surgery primitives.
+    the **dissolve-degenerate** operation: it collapses input edges shorter
+    than `dist` and clips **ears**, face corners folded back on themselves.
+    The input edge set only says what may be tested, and two tests on the
+    vertex positions decide what goes. Covers the three phases (short-edge
+    mark and first `collapse`, ear walk, second `collapse`), the fold gap
+    (the distance between the far end of the shorter side and the point as
+    far along the longer one) and its limits at `dist = 0`, the surgery for
+    sides of equal and of unequal length, where the walk goes after a
+    surgery, and repeated calls. The surgery is `collapse`, the edge
+    split and the face split.
 
 12. **[`DELETE.md`](operators/DELETE.md)** — the **delete** operation:
     BMesh's general-purpose geometry-removal utility. Unlike the dissolve

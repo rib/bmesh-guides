@@ -1,39 +1,28 @@
 # Dissolve Degenerate
 
-This document describes the **dissolve-degenerate** operation in detail:
-the "collapse zero-length edges and clip near-collinear loop ears within
-a numeric tolerance" cleanup tool. It is the fifth and final member of
-the dissolve family. The four predecessors —
+**Dissolve-degenerate** collapses edges shorter than a tolerance and clips
+**ears**, which are face corners folded back on themselves so that their two sides
+nearly coincide. It is the fifth and last member of the dissolve family. The other four,
 [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md),
 [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md),
-[`DISSOLVE_FACES.md`](DISSOLVE_FACES.md), and
-[`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) — are all topology-driven: they
-take a set of mesh elements selected by the caller and unconditionally
-remove them (modulo per-element guards). Dissolve-degenerate is the
-family's first **geometry-driven** member: the input edge set is a
-*candidate filter*, and the actual work is gated by a length / collinearity
-threshold (`dist`) measured against the verts' world coordinates.
+[`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) and
+[`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md), remove what the caller selects, with
+per-element guards. Here the input edge set only says what may be tested. Two
+tests on the vertex positions, both against `dist`, decide what goes.
 
-The headline use of dissolve-degenerate is **upstream cleanup**: it is
-invoked as a pre-pass before operators that require non-degenerate
-geometry (`triangulate`, `bevel`, plane bisection, boolean ops) and as a
-post-pass after operators that may have produced sliver edges /
-near-collinear ear loops (mesh-import filters, lattice deforms, snapped
-edits). At `dist = 0` it is a sanity-check pass that removes only
-exactly-zero-length edges and exactly-collinear ears. At larger `dist`
-it removes geometry the caller has decided is "too small to matter for
-downstream operations".
+Use it before operators that need non-degenerate geometry (`triangulate`, `bevel`, plane
+bisection, booleans), or after ones that can leave short edges and folded faces (import
+filters, lattice deforms, snapped edits). At `dist = 0` it collapses nothing for
+its length, and clips only the corners whose computed gap is exactly 0 (§8).
 
 Unlike its siblings, dissolve-degenerate **owns no surgery primitives
 of its own**: it composes the higher-level `collapse` operator and the
 two Euler operators **split-edge-make-vert (SEMV)** and
 **split-face-make-edge (SFME)**
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.1, §8.3)
-to do its work. It is a *driver* that decides which collapses and splits to
-schedule based on geometry, then delegates the actual mutation. The
-algorithm has two passes (§5, §6) and a single re-cleanup step (§7);
-both passes mark edges with the same transient flag, and the re-cleanup
-collapses every flagged edge in one batched `collapse` invocation.
+to do its work. The short-edge pass (§5) marks edges and collapses them. The ear
+pass (§6) then walks the mesh that is left, splits edges and faces, and marks edges
+in turn, and a second `collapse` (§7) takes those.
 
 ---
 
@@ -41,21 +30,19 @@ collapses every flagged edge in one batched `collapse` invocation.
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `edges` | edge set | (required) | Candidate edges for the §5 short-edge pass and the §6 ear-clip pass. Both passes are gated on per-edge membership in this set; an edge *not* in the set is invisible to both passes regardless of its geometry. |
-| `dist` | float | (caller-supplied) | Geometric tolerance (world units). The short-edge pass §5 collapses any input edge whose squared length is below `dist * dist`. The ear-clip pass §6 splits any loop ear whose collinearity error is below `dist` and collapses the introduced joining edge. At `dist = 0` only exact-zero-length edges and exactly-collinear ears qualify. |
+| `edges` | edge set | (required) | Candidate edges for the §5 short-edge pass and the §6 ear-clip pass. An edge outside the set is never collapsed for its length, and no corner that has it as a side is tested. |
+| `dist` | float | (caller-supplied) | Geometric tolerance (world units). The short-edge pass §5 collapses any input edge whose squared length is below `dist * dist`. The ear-clip pass §6 clips any corner whose fold gap (§4) is at most `dist`. §8 says what `dist = 0` does. |
 
-The operator emits no output buffers. Its visible effect is the absence
-of the degenerate elements (the short edges collapse into single verts,
-the near-collinear ears collapse into a single straight edge along the
-ear's longer side).
+The operator emits no output buffers. Each run of short edges becomes one vertex. Each
+ear's two sides become one edge, from the corner vertex to the point where the far
+end of the shorter side is merged. That edge may have no face (§6.2.4).
 
 The two parameters interact:
 
-- An edge that is *not* in `edges` is never considered by either pass
-  even if it is geometrically degenerate. This is deliberate: it lets
-  callers scope the cleanup to a region rather than running it
-  whole-mesh. The cost is that "pass every edge to clean the whole
-  mesh" is an idiom the caller must know to invoke.
+- The set limits what is tested, so a caller can keep the cleanup to a region. Pass
+  every edge to clean the whole mesh. An edge outside the set can still be
+  collapsed in §7, as the third side of a clipped triangle (§6.2.1) or as
+  a diagonal that was there before the split (§6.2).
 - `dist` is a single tolerance shared by both passes. There is no
   separate "edge tolerance" / "ear tolerance" knob — they are the same
   number.
@@ -103,32 +90,27 @@ three are left.
 
 For an `n`-edge contiguous chain of sub-tolerance edges all in the
 input set, the whole chain is one component and reduces to a single
-vert in one step. The flood order of [`COLLAPSE.md`](COLLAPSE.md) §5.1
+vert in one step. It goes to the centroid of [`COLLAPSE.md`](COLLAPSE.md) §4.1, which counts a
+vertex once for each flagged edge at it: the vertices of a two-edge chain weigh 1, 2 and 1.
+Collapsing the edges one at a time to their midpoints gives another point, which depends on
+the order. The flood order of [`COLLAPSE.md`](COLLAPSE.md) §5.1
 decides which of its verts stays. That vert keeps its own vertex layers,
 and the choice can decide whether a face stays
 ([`COLLAPSE.md`](COLLAPSE.md) §4.2).
 
-For a near-collinear ear loop — a face corner where the corner's two
-incident edges (the loop's previous edge around its face, and the loop's
-own edge) are *both* in the input set and the corner "sticks out" by
-less than `dist` — the §6 ear-clip surgery is more
-nuanced: depending on whether the two edges have the same length, the
-ear is collapsed by introducing a *joining edge* across the ear and
-flagging that joining edge for the next §7 cleanup pass. See §6 for
-the per-shape ear surgery.
+A folded corner whose two sides are both in the input set is clipped by §6. The
+surgery joins the far end of the shorter side to the point at the same distance
+along the longer side with a diagonal, and §7 collapses the diagonal. The corner
+vertex stays where it was.
 
-For an `n`-edge mesh, the per-element delta over the whole operator:
+The counts change as follows:
 
-- **−p verts** where `p` is the count of distinct endpoints that the
-  short-edge pass merged together, less one for each component (a chain
-  of `k` short edges merges `k+1` verts into 1, contributing `k` to `p`).
-- **−q edges** where `q` is the count of edges that ended up in the
-  re-cleanup batch (the short edges from §5 plus the joining edges
-  introduced by §6).
-- **0 or more faces** depending on whether any face was entirely
-  consumed by the collapses (a triangle whose all three edges are
-  short, for example, collapses to a single vert and contributes −1
-  face).
+- A component of `k` vertices loses `k − 1` of them in a collapse. Each edge that
+  §6 splits adds one vertex.
+- Every flagged edge goes, and edges that come to join the same two vertices
+  merge into one.
+- A face goes when a collapse leaves it fewer than three corners. A triangle whose
+  three edges are short becomes one vertex.
 
 ---
 
@@ -138,20 +120,18 @@ The operator runs three sequential phases over the input edge set:
 
 1. **§5 Short-edge pass.** Iterate every edge of the mesh; for each
    input edge whose squared length is below `dist * dist`, mark with
-   the **collapse-pending flag**. Also, for every input edge, clear the
-   loop-test bit on every loop in the edge's radial cycle (to seed §6).
+   the **collapse-pending flag**. Also clear the loop-tested flag on every
+   loop of the mesh, for §6.
 2. **§5.3 First collapse batch.** If any edges were flagged in §5,
    invoke the `collapse` BMOP on the flagged subset. Every flagged
    edge is collapsed; endpoints merge; degenerate adjacent faces are
    cleaned up by the collapse operator.
 3. **§6 Ear-clip pass.** Iterate every edge of the mesh; for each
    *surviving* input edge with a non-empty radial cycle, walk the
-   radial cycle and test each loop for the **ear condition** —
-   the loop's previous edge around its face is also an input edge,
-   neither incident edge is flagged for collapse, and the corner formed
-   by the previous corner vertex, the corner vertex, and the next corner
-   vertex sticks out by less than `dist`. Apply the per-shape ear surgery
-   (§6.2) and flag the introduced joining edge for collapse.
+   radial cycle and test each loop for the **ear condition**: the loop's
+   previous edge around its face is also an input edge, neither side is flagged
+   for collapse, and the fold gap of §4 is at most `dist`. Apply the surgery of §6.2, which
+   flags one edge for collapse.
 4. **§7 Second collapse batch.** If any edges were flagged in §6,
    invoke the `collapse` BMOP again on the flagged subset.
 
@@ -163,76 +143,104 @@ edges §6 introduced are scheduled for collapse separately because the
 ear-clip pass cannot collapse them mid-walk without invalidating the
 radial cycle it is iterating.
 
-The operator does **not** iterate to a fixed point. A single
+The operator does not iterate to a fixed point. A single
 edge-pass / ear-pass / cleanup-pass cycle is one invocation of the
-operator. Callers that want full convergence (e.g. when the §6 ear-clip
-exposes new short edges that should also be collapsed) must invoke the
-operator repeatedly themselves; see §10 for the fixed-point pattern.
+operator. One call can leave folded corners that another would clip; see §10.
 
 The collapse-pending flag is a **transient tool-flag**
 (see [`../BMESH.md`](../BMESH.md) §7), allocated for the duration of
 the operator and discarded at finish. It is not visible to callers and
 does not survive the operator. The flag is set on edges only; verts
 and faces have no role in the per-edge gating beyond their geometry
-(used to compute lengths and collinearity errors).
+(used to compute lengths and fold gaps).
 
 ---
 
-## 4. The collinearity-error metric
+## 4. The fold gap
 
-The ear-clip pass §6 needs to decide whether a face corner is
-"sufficiently collinear" to clip. The corner is described by a single
-loop: the **corner vertex** is the loop's vertex, the **incoming edge**
-is the loop's previous edge around its face (running from the previous
-corner vertex into the corner vertex), and the **outgoing edge** is the
-loop's own edge (running from the corner vertex out to the next corner
-vertex). The geometric question is: how far does the corner vertex
-deviate from the straight line through the previous corner vertex and
-the next corner vertex?
+The ear-clip pass §6 looks for **ears**: face corners folded back on themselves,
+so that the two sides nearly coincide. A loop names the corner. The **corner
+vertex** is the loop's vertex, the **incoming side** is the previous loop's edge,
+from the previous corner vertex to this one, and the **outgoing side** is the
+loop's own edge, from this vertex to the next.
 
-The exact metric the operator uses is built by normalising both
-direction vectors to unit length and reading their original lengths off
-the normalisation. Let `prev_pos`, `corner_pos`, and `next_pos` be the
-positions of the previous corner vertex, the corner vertex, and the next
-corner vertex:
+The test measures the **fold gap**: the distance from the far end of the shorter
+side to the point at the same distance along the longer side.
 
-```
-  d_prev = prev_pos - corner_pos       # vector pointing away from corner
-  d_next = next_pos - corner_pos       # vector pointing away from corner
+```text
+   folded, gap near 0:
 
-  len_prev = |d_prev|                  # length of the incoming edge
-  len_next = |d_next|                  # length of the outgoing edge
+            /------- p
+      corner
+            \------- q ------- next
 
-  u_prev = d_prev / len_prev           # unit vectors
-  u_next = d_next / len_next
+   straight, gap = 2 * shorter side:
 
-  collinearity_error = |u_prev - u_next| * min(len_prev, len_next)
+      p ------- corner ------- q ------- next
+
+   p: the far end of the shorter side, here the previous corner vertex
+   q: the point at the same distance from the corner along the longer side
 ```
 
-Geometrically, `|u_prev - u_next|` is the chord length between the two
-unit-vector tips on the unit sphere; multiplied by the shorter edge
-length, it approximates the perpendicular distance from the corner
-vertex to the chord between the two neighbouring verts (the "sagitta" of the
-corner triangle, in the small-angle limit).
+With an angle `a` between the two sides, both taken outwards from the corner, the gap is
+`2 * min(len_prev, len_next) * sin(a / 2)`. It is zero for a corner folded back
+on itself and largest, twice the shorter side, for a straight one.
 
-The corner is **clipped** when:
+So a corner with a side of at most `dist / 2` is clipped at any angle, and a straight
+corner is clipped only then. An input side that was at least `dist` long in §5
+and has not changed since gives a straight corner a gap of at least `2 * dist`. The
+first collapse can move a vertex and leave an input side shorter than that. Take
+`dist = 0.01` and a chain of short edges between vertices at 0, 0.009 and 0.018 on the
+x axis, with an input edge of length 0.0101 from the first of them to a vertex at 0.0101.
+The chain merges at 0.009 and the edge is then 0.0011 long. If the first vertex is the one that
+stays, the edge is still an input edge (§6.1), and a straight corner at its other end is
+clipped.
+
+Compute it in `f32` from the two directions:
+
+```rust
+fn fold_gap(mesh: &Mesh, l: LoopRef) -> (f32, f32, f32) {
+    let corner = position(mesh, loop_vert(mesh, l));
+    let to_prev = position(mesh, loop_vert(mesh, loop_prev(mesh, l))) - corner;
+    let to_next = position(mesh, loop_vert(mesh, loop_next(mesh, l))) - corner;
+
+    let (u_prev, len_prev) = normalize_or_zero_with_length(to_prev);
+    let (u_next, len_next) = normalize_or_zero_with_length(to_next);
+
+    let gap = (u_prev - u_next).length() * len_prev.min(len_next);
+    (gap, len_prev, len_next)
+}
+```
+
+`normalize_or_zero_with_length` is the routine of
+[`../BMESH.md`](../BMESH.md) §11.1.4 with the length it returns. Its details
+decide which corners are clipped at small `dist`:
+
+- **Reciprocal.** It multiplies each component by the rounded `1 / len`. At
+  `dist = 0` a division gives other answers. Sides `(7, 0, 0)` and `(41, 0, 0)`
+  lie exactly on each other, but 41 times the rounded `1 / 41` is the next
+  value below 1. The gap is above 0 and the corner stays. For `(3, 3, 0)` and
+  `(5, 5, 0)` the two directions come out equal and the corner is clipped, where
+  a division leaves a gap.
+- **Short side.** A side whose squared length is at most `1.0e-35`, which is a
+  length of about `3.16e-18`, has a zero direction and a length of exactly 0. The
+  gap is then 0 at any angle.
+- **Long side.** A side longer than about `1.84e19` has an infinite squared
+  length, so its direction is zero and its length infinite. If the other side is
+  ordinary, the gap is the length of that side at any angle. If both overflow, the
+  gap is zero times infinity, which is NaN.
+
+The corner is clipped when:
 
 ```
-  collinearity_error <= dist
+  gap <= dist
 ```
 
-The metric has the desirable property that it is **insensitive to
-swapping the two edges** (it depends symmetrically on `len_prev` and
-`len_next` via `min`) and **scales linearly with edge length** (a corner
-where both edges are 10x longer needs to be 10x more collinear to
-qualify). The unit-vector difference is what does the bulk of the work
-for small deviations; the `min(len_prev, len_next)` factor is the
-length-scale that turns the dimensionless angular deviation back into a
-distance comparable to `dist`.
+Test it in this form. A NaN gap fails the comparison, and the corner stays. The
+opposite test, `gap > dist` to skip, lets the NaN through.
 
-For the edge-length comparison in §5, the metric is simpler: squared
-length against `dist * dist`. Squared lengths avoid the `sqrt` and keep
-the comparison numerically clean for very short edges.
+The edge-length test in §5 compares squared lengths, `length_sq < dist * dist`. It is strict
+and does not use the normalisation.
 
 ---
 
@@ -243,20 +251,21 @@ restricted to the input set):
 
 ### 5.1 Per-edge marking
 
-- If `e` is in the input set (the per-edge input-flag check fires), and
-  `length_sq(e) < dist * dist`, mark `e` with the **collapse-pending
-  flag**.
-- Independent of the length test: if `e` has a non-empty radial cycle,
-  walk every loop `l` in `e`'s radial cycle and **clear the
-  loop-tested flag** on `l`. The loop-tested flag will be set during
-  the §6 walk to short-circuit re-walking the same loop multiple times
-  (every loop is on two radial cycles, the edge's and its predecessor's,
-  so the §6 walk would otherwise visit the same loop twice).
+- If `e` is in the input set and `length_sq(e) < dist * dist`, mark `e` with the
+  **collapse-pending flag**.
+- Whether or not `e` is an input edge, **clear the loop-tested flag** on every
+  loop in its radial cycle. The walk of §6 sets the flag when it tests a loop.
+
+A loop is in the radial cycle of one edge, its outgoing one, so this pass and the
+walk of §6 both reach a corner from its outgoing side. The flag is still needed.
+A surgery splits edges, which moves loops to another radial cycle, and the walk
+then goes round that cycle from a new start (§6.3). It can meet a loop that it has
+already tested.
 
 The §5 marking is one pass over every edge of the mesh. The cost is
 O(|E|) work for the per-edge test and O(sum of radial cycle lengths)
 work for the loop-flag clear, which on a manifold mesh is also O(|E|)
-(every loop appears on exactly one edge's radial cycle).
+(every loop is in exactly one edge's radial cycle).
 
 ### 5.2 The `collapse` BMOP
 
@@ -324,27 +333,28 @@ the ear-clip pass. The walk is whole-mesh again; per surviving edge
 
 For each loop `l` in `e`'s radial cycle:
 
-- Skip if `l` is already loop-tested (the flag set by an earlier
-  iteration on a sibling edge — see §5.1). Otherwise: mark it
-  loop-tested.
-- Skip if the loop's previous edge around its face is **not** in the
-  input set. The ear-clip pass requires both incident edges of the
-  corner to be candidates; an isolated input edge with non-input
-  neighbours does not qualify even if the corner happens to be
-  collinear. This restricts the ear-clip surgery to edge runs the caller
-  has scoped together. An edge that the §5 collapse made in place of an
+- Skip `l` if it is loop-tested. Otherwise mark it loop-tested, whatever the
+  tests below decide.
+- Skip if the loop's previous edge around its face, the incoming side, is **not**
+  in the input set. At the start of a walk the outgoing side is `e`, an input
+  edge, so both sides have to be candidates. After a surgery the walk can be on a
+  new edge, which is not in the input set (§6.3). The outgoing side needs no test of its own:
+  it is an input edge or a piece cut from one. An edge that the §5 collapse made in place of an
   input edge is not in the input set ([`WELD_VERTS.md`](WELD_VERTS.md)
   §5.3.1), so neither corner at its ends is tested. An input edge that
   the collapse left in place, or merged others into, still is.
-- Skip if either the loop's own edge or the loop's previous edge is
-  flagged for collapse from
-  §5. Those edges are about to be (re-)collapsed in §7; running the
-  ear-clip on a corner whose edges are already going to disappear is
-  wasted work and would interfere with §7's batched collapse.
-- Compute `collinearity_error` per §4. If it exceeds `dist`, skip
-  (the corner is not flat enough to clip).
+- Skip if either side has the collapse-pending flag. The edges flagged in §5 are
+  gone by now, so the flag comes from an earlier surgery in this pass: on the
+  third side of a triangle (§6.2.1), or on an existing edge that a split took as its
+  diagonal (§6.2).
+- Compute the fold gap of §4. Go on to the surgery only if `gap <= dist`.
 
-If the corner passes every guard, apply the per-shape surgery in §6.2.
+For example, take a triangle with sides of 2, 2.0095 and 0.0103 and `dist = 0.01`. The
+gap is below `dist` at the corner between the two long sides, and also at the one
+between 2.0095 and 0.0103. If the walk reaches the first corner first, its surgery
+flags the side of 0.0103, and the second corner is skipped. If it reaches the second
+corner first, the surgery splits the side of 2.0095 and the mesh that is left is
+another one.
 
 ### 6.2 Per-shape ear surgery
 
@@ -375,109 +385,154 @@ and `len_next`:
 
 #### 6.2.1 Equal-length ear (`|len_prev - len_next| <= dist`)
 
-The two incident edges are within `dist` of each other in length. The
-corner is a "symmetric" near-flat: the two neighbour verts are roughly
-equidistant from the corner. Two sub-sub-cases:
+The far ends of the two sides are close to each other. Merging them closes the
+ear.
 
-- **Triangle face (side count is 3).** The face is a triangle and
-  the ear is one of its three corners; clipping it would have to merge
-  the entire face into a degenerate edge. The operator flags the
-  loop's next edge around the face — the edge *opposite* the corner,
-  i.e. the third side of the triangle, not one of the corner's incident
-  edges — for collapse. Collapsing the opposite side will pinch the
-  triangle closed, killing the face during the §7 batch.
+- **Triangle face (side count is 3).** Flag the loop's next edge around the face,
+  which is the side opposite the corner. §7 merges its two ends, and the triangle
+  goes. The opposite side is flagged even if it is not in the input set. This is
+  the only edge of the original mesh, besides a diagonal that already exists,
+  that the operator can collapse without its being an input edge.
+- **Larger face.** Split the face between the previous and the next corner vertex
+  with split-face-make-edge (SFME,
+  [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3), and flag the
+  diagonal. The split leaves a triangle with the ear at its tip and an
+  `(n−1)`-gon. §7 merges the diagonal's two ends, so the triangle goes and the
+  other face is left with `n − 2` corners. On a quad that is two, and that face goes
+  too.
 
-  Note this means a triangle face whose third edge was *not* in the
-  input set is still collapsed via that edge, even though the §5 +
-  §6 input-set check would otherwise spare it. The triangle case is
-  the exception to the "input set scopes the work" principle of §3.
+#### 6.2.2 `len_prev < len_next` (incoming side shorter)
 
-- **Non-triangle face.** Split the face along the diagonal joining the
-  previous corner vertex to the next corner vertex via
-  split-face-make-edge (SFME, see
-  [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3),
-  creating a triangle on one side of the new diagonal (containing the
-  corner vertex as its sole corner) and an `(n−1)`-gon on the other
-  side. Flag the new diagonal edge for collapse. The next §7 batch
-  collapses the diagonal, which pinches the triangle closed and
-  eliminates the ear corner.
+- Split the outgoing side at the fraction `len_prev / len_next` from the corner
+  vertex, with split-edge-make-vert (SEMV,
+  [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.1). The new
+  vertex is at `corner + (len_prev / len_next) * (next - corner)`, as far from the corner as
+  the previous corner vertex, and at most `dist` from it, up to rounding. In
+  a layer whose type does not interpolate it copies the corner vertex
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1).
+- The piece next to the corner is a new edge. The far piece keeps the original
+  edge, and with it the input flag.
+- Split the face between the previous corner vertex and the new vertex, and flag
+  the diagonal.
 
-#### 6.2.2 `len_prev < len_next` (incoming edge shorter)
+§7 merges the new vertex with the previous corner vertex. The face then runs from
+there along the far piece of the longer side and has `n − 1` corners. A triangle goes
+completely. Its third side and the far piece then join the same two vertices and become one
+edge, which stays.
 
-The corner is "asymmetric": the incoming edge is shorter than the
-outgoing edge by more than `dist`. The corner vertex is much closer to
-the previous corner vertex than to the next corner vertex. The surgery:
+#### 6.2.3 `len_next < len_prev` (outgoing side shorter)
 
-- Split the outgoing edge at the fractional length
-  `len_prev / len_next` measured from the corner vertex, via
-  split-edge-make-vert (SEMV, see
-  [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.1).
-  The split inserts a new vert on the outgoing edge at the same distance
-  from the corner vertex as the previous corner vertex is — i.e. it
-  equalises the corner's two incident edge lengths in the post-split
-  topology. In a layer whose type does not interpolate it copies the corner
-  vertex ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1).
-- The new vert becomes **the corner's next corner vertex for the
-  diagonal split that follows** (the split is engineered so the new vert
-  lands at exactly the right position). Note this is an artefact of
-  the position arithmetic: the new vert's position is
-  `corner_pos + (len_prev/len_next) * (next_pos - corner_pos)`, which
-  coincides with the original next corner vertex only when the corner is
-  exactly collinear — in general it is close but not exact.
-- Split the face along the diagonal joining the previous corner vertex
-  to the next corner vertex (with the next corner vertex now being the
-  newly-inserted vert). Flag the new diagonal edge for collapse.
+The mirror image:
 
-The two-step (edge-split then face-split) ensures that the diagonal
-the face-split inserts has both endpoints at the same distance from
-the corner, so collapsing it in §7 merges three verts (the corner and
-both diagonal endpoints) into a single point that lies on the chord
-between the *original* corner-flanking verts. The result is a clean
-straight edge replacing the ear.
+- Split the incoming side at the fraction `len_next / len_prev` from the corner
+  vertex. The piece next to the corner is again the new edge, and the new vertex copies
+  the corner vertex's non-interpolating layers as in §6.2.2.
+- Split the face between the new vertex and the next corner vertex, and flag the
+  diagonal.
 
-#### 6.2.3 `len_next < len_prev` (outgoing edge shorter)
+§7 merges the new vertex with the next corner vertex. The corner counts are those of §6.2.2.
 
-Symmetric to §6.2.2 but with the roles of the previous and next corner
-vertices swapped. The shorter side is the outgoing edge:
+#### 6.2.4 What the surgery leaves
 
-- Split the incoming edge at fractional length `len_next / len_prev`
-  measured from the corner vertex. The new vert copies the corner vertex's
-  non-interpolating layers, as in §6.2.2.
-- Split the face along the diagonal joining the previous corner vertex
-  to the next corner vertex (with the previous corner vertex now being
-  the newly-inserted vert).
-- Flag the new diagonal edge for collapse.
+The collapse in §7 merges the two ends of the diagonal, at their midpoint if
+nothing else joins them. The corner vertex is not one of them and does not move.
+The two edges from it to the diagonal's ends become one. If no other face used
+either of them, that edge has no face, and the corner vertex stays on it. The
+operator does not remove such an edge or vertex.
 
-### 6.3 Mid-walk state
+```text
+   face [p, c, n, x, y], folded at c, p nearer than n
+   c is one vertex, drawn twice so that its two sides can be told apart
 
-The face-split (and edge-split) operations in §6.2 *modify the radial
-cycle of `e`*: the new face introduced by the face-split has its own
-loop on `e`, which lengthens `e`'s radial cycle by one. The operator
-handles this by **resetting the walk's start position** to `l_iter`
-(the current loop) after a successful ear surgery, so the
-`l_iter != l_first` termination condition does not fire on a stale
-start loop.
+   before                                after
 
-The loop-tested flag is set on `l_iter` *before* the geometry test, so
-even if the surgery introduces new loops on `e`, the walk does not
-re-test the loop that was just modified — it advances to the next
-loop in the radial cycle and continues. The implementation has a
-single observable side-effect on the radial cycle per iteration; the
-walk's termination is robust to that.
+        y ------------------ x                y ------------------ x
+         \                  /                  \                  /
+    c --- p                /              c --- m ------------- n
+    c ------------------- n
+                                          m: p and the new vertex, merged
+                                          c-m: no face
+```
+
+With sides of equal length `n` merges with `p` as well, and the face is
+`[m, x, y]`.
+
+**A side of no length** (§4) has a gap of 0, so the corner is clipped at any `dist` if the
+walk reaches it. §5 removes such an input edge first, unless `dist * dist` is no
+greater than its squared length. At `dist = 0`, two sides of no length make an equal
+ear. One of them makes an unequal ear, and the other side is cut at fraction
+0. The new vertex is then at the corner vertex's position, and the near piece has no
+length. What happens to another face on the side that was cut depends on which side that was:
+
+- **The outgoing side was cut.** The walk goes on round the near piece (§6.3). In a face
+  that runs the same way as the ear's, it reaches the corner at the corner vertex.
+  In a face that runs the other way, it reaches the corner at the new vertex. Either
+  has the near piece as its outgoing side and a gap of 0. It is clipped in the same way if its
+  incoming side is an input edge and it has not been tested.
+- **The incoming side was cut.** The walk stays on the edge it was on and does not go
+  round the near piece. No corner is clipped through that piece in this call.
+
+### 6.3 Where the walk goes after a surgery
+
+The walk steps to the next loop in the radial cycle that the current loop `l` is
+now in, which depends on the surgery. Call the edge that the walk is on `w`. It
+starts as the input edge `e`.
+
+| Surgery at `l` | Edge the walk goes on round |
+|---|---|
+| Equal sides, on a triangle | `w`, unchanged |
+| Equal sides, on a larger face | `w`, unchanged |
+| Outgoing side shorter: the incoming side is split | `w`, unchanged |
+| Incoming side shorter: the outgoing side, `w`, is split | the piece of `w` next to the corner, a new edge |
+
+In the first three cases, `w` keeps both its ends. The corner at its other
+end, in a face that runs the other way, is tested in the same walk, with the guards of §6.1.
+
+In the last case `l` is on the near piece. Every face round `w` has one loop on the
+near piece and one on the far piece after the split. One of the two is the loop that was on
+`w`, which keeps its loop-tested flag whichever piece it is on. The other is at the new
+vertex and starts with the flag clear. The walk goes on round the near piece
+and does not return to the far one:
+
+- In a face that runs the same way as `l`'s along `w`, the loop on the near piece is the old
+  one, at the corner vertex. It is tested unless it was before.
+- In a face that runs the other way, the loop on the near piece is the new one, at the new
+  vertex. Its incoming side is the far piece. If `w` was `e`, that piece is an input
+  edge, so the corner is tested. It is straight, and stays unless the near piece
+  is at most `dist / 2` long (§4).
+- The corner at the far end of `w`, in a face that runs the other way, is on the far
+  piece with the old loop. If it was not tested before the split, this call does not
+  test it. A later call can clip it (§10).
+
+The near piece becomes `w`, and a later surgery in the walk can split it again. The far piece
+of that split is a part of a new edge, and not an input edge. A corner with it as
+incoming side is not tested, even where the next near piece has no length.
+
+After a split, the walk takes `l` as its new start and stops when it comes back to
+it. With the old start it might not stop. If the walk started at a face that runs the other
+way along `w`, its loop is now on the far piece, and the near piece's cycle never
+reaches it. After the triangle case no cycle has changed, and restarting makes no difference.
+
+A restarted walk passes loops that it has tested. The loop-tested flag skips them, and
+this can show in the result. Two faces that run the same way along `w` both have a
+corner at one vertex. The first has a gap just above `dist` and stays. The second is
+clipped and `w` is cut short. The first corner's shorter side, and with it its gap, may now be small
+enough. It is not tested again in this call.
+
+The edges of the mesh are visited in storage order. The edges that the splits make
+are not input edges, so the pass does not start a walk from them.
 
 The §6 walk's cost is O(sum of radial cycle lengths on surviving
-input edges) plus O(per-corner-test) for each loop visited. On a
+input edges) plus O(1) for each corner test. On a
 manifold mesh both terms are O(|E|) per operator invocation.
 
 ---
 
 ## 7. Phase 3 — second collapse batch
 
-After §6 has run, every surviving input edge has been ear-clip-tested,
-and any ear-clip surgery has flagged a joining edge (or, in the
-triangle case, the third side of the triangle) for collapse. The §7
-pass invokes the same `collapse` BMOP from §5.3 on the freshly-flagged
-edge set.
+The §7 pass invokes the `collapse` BMOP of §5.2 on the edges that §6 flagged: one
+diagonal for each face that was split, and the third side of each triangle with
+equal sides (§6.2.1).
 
 The §7 batch is structurally identical to §5.3 — same BMOP, same
 `uvs=true` slot. The only difference is the input set (the §6-flagged
@@ -505,36 +560,31 @@ Cases worth calling out because they're easy to get wrong:
   is a complete no-op. The mesh is unchanged even if it contains
   degeneracies.
 
-- **`dist = 0`.** The §5 length test becomes `length_sq < 0`, which is
-  false for every real edge. The §6 collinearity test becomes
-  `collinearity_error <= 0`, which is true only for exactly-zero
-  collinearity error (the corner is exactly on the chord). In
-  practice, a `dist = 0` invocation is a sanity-check pass that removes
-  only exact-zero geometry — useful for catching numeric bugs but rarely
-  desired as a cleanup tool.
+- **`dist = 0`.** The §5 test is strict and no squared length is below 0, so no edge
+  is collapsed for its length, not even one of length 0. The §6 test takes a corner
+  whose computed gap is exactly 0. That is a corner with a side of at most about
+  `3.16e-18`, at any angle, or one whose two computed directions are equal or differ by less
+  than about `2.6e-23`, because the square of the difference underflows to 0. An exact
+  fold does not always give such directions, and they do not need an exact fold (§4).
+  After the surgery, the edge left at the corner vertex is as long as the shorter side. It
+  has length 0 only if that side had none, and another surgery in the same
+  call can still take such an edge. To collapse zero-length edges, pass a small positive `dist`.
 
-- **`dist = 0` with floating-point near-zero edges.** Edges that are
-  numerically below `dist^2 = 0` but above `0` in their actual squared
-  length are spared. A short edge of length `1e-30` (squared length
-  `1e-60`, well above zero in `f32`) is *not* collapsed at `dist = 0`
-  even though it is clearly degenerate. Callers wanting "collapse
-  everything that's not literally zero" should pass a small positive
-  `dist` (e.g. `1e-6`) instead.
+- **A very small positive `dist`.** `dist * dist` underflows to 0 below about `2.6e-23`.
+  The §5 test then takes no edge.
 
 - **Very large `dist`.** The §5 pass collapses every input edge whose
   length is below `dist`, which on a normal mesh is *every interior
-  detail edge*. The §6 pass clips every input corner whose collinearity
-  error is below `dist`, which is every corner of the mesh whose ear
-  sticks out by less than `dist`. At `dist = 1000` on a unit-cube mesh,
+  detail edge*. The §6 pass clips every corner between two input edges whose
+  fold gap is at most `dist`. At `dist = 1000` on a unit-cube mesh,
   the operator typically reduces the mesh to a single vert or to a few
   isolated verts. The operator does not guard against this — it is
   the caller's responsibility to pass a sensible `dist`.
 
 - **A single sub-tolerance edge between two regular quads.** §5
   collapses the edge; the two quads each lose a corner and become
-  triangles sharing a vert. The §6 pass does not fire (the §5 edge is
-  gone, so its corner-flanking edges are no longer between two input
-  edges). The final mesh has the two triangles. Net delta:
+  triangles sharing a vert. No corner of a regular face is folded, so §6 clips
+  nothing. Net delta:
   `−1 V, −1 E, 0 F`.
 
 - **A chain of two sub-tolerance edges in a row.** §5 flags both edges.
@@ -547,28 +597,19 @@ Cases worth calling out because they're easy to get wrong:
   has one vert where the triangle used to be. Net delta: `−2 V, −3 E,
   −1 F`.
 
-- **A near-collinear corner on a triangle where the third (opposite)
-  edge is NOT in the input set.** §6 fires (because both corner-incident
-  edges are in the input set), and §6.2.1 flags the third edge for
-  collapse — even though it isn't an input edge. The §7 batch collapses
-  it, killing the triangle. **The input set does not protect a non-input
-  edge from being collapsed if it is the third side of a clipped
-  triangle ear.** This is a deliberate carve-out (the alternative —
-  refusing to clip the corner and leaving the triangle in place —
-  would defeat the purpose of the ear-clip).
+- **An equal ear on a triangle whose third side is not in the input set.** The
+  third side is collapsed all the same (§6.2.1). The input set protects an edge from the
+  tests, and not from this.
 
-- **A near-collinear corner on an n-gon (`n ≥ 4`) where one corner
-  edge is NOT in the input set.** §6 *does not* fire on this corner
-  (the §6.1 check rejects it because the loop's previous edge is not an
-  input edge). The corner survives even if it is geometrically
-  clip-worthy.
-  The triangle carve-out above does not apply.
+- **A folded corner with one side that is not in the input set.** It is not tested,
+  whichever side that is.
 
-- **A near-collinear corner that is *also* sub-tolerance on the
-  shorter side.** §5 flags the shorter side for collapse; §6.1's
-  "neither incident edge is flagged for collapse" guard skips the
-  corner. The collapse of the shorter side in §5.3 *already* resolves
-  the corner, so the §6 skip is correct (and not a missed opportunity).
+- **A folded corner with a side shorter than `dist`.** §5 collapses the side if it
+  is in the input set, and the corner is gone before §6. A side that gets short
+  through that collapse is still there, and §6 tests it (§4).
+
+- **A folded corner with a side flagged in §6.** It is skipped (§6.1). Only an
+  earlier surgery in the same pass can have set the flag.
 
 - **A short edge on a wire (radial cycle empty).** §5 flags the edge
   (the length test is purely geometric, no topology check). The
@@ -596,28 +637,6 @@ Cases worth calling out because they're easy to get wrong:
   §7 each see edges from both components but process them
   independently. Output is the same as calling the operator separately
   per component.
-
-- **A face split by §6.2 whose new triangle has zero area.** The §6.2
-  surgery introduces a face-split diagonal that, by construction, lies
-  along the chord between the two corner-flanking verts. If the corner
-  itself is exactly on the chord, the introduced triangle has zero
-  area. The §7 collapse of the diagonal removes the triangle. The
-  intermediate zero-area triangle is *visible to anything that runs
-  between §6 and §7*, which is nothing in the operator itself —
-  callers do not see the intermediate state.
-
-- **A near-collinear corner whose collinearity error is *exactly*
-  `dist`.** The §6.1 guard uses `collinearity_error <= dist`
-  (inclusive). The corner is clipped. Callers wanting to spare the
-  exact-tolerance corner must pass a slightly smaller `dist`.
-
-- **The same loop appearing in multiple input edges' radial cycles.**
-  The §6 walk visits each radial cycle separately, but the
-  loop-tested flag (set in §5.1 and tested in §6.1) ensures each loop
-  is corner-tested at most once across the whole operator. Without
-  the flag, a corner whose two incident edges are both input edges
-  would be tested twice (once from each edge's radial walk) and the
-  second test would see a partially-modified topology.
 
 ---
 
@@ -671,11 +690,11 @@ fn dissolve_degenerate(mesh: &mut Mesh, params: DissolveDegenerateParams) {
             else if is_collapse_pending(mesh, e_this)
                  || is_collapse_pending(mesh, e_prev) { /* skip */ }
             else {
-                let (err, len_prev, len_next) = collinearity_error_at(mesh, l_iter);
-                if err <= dist {
+                let (gap, len_prev, len_next) = fold_gap(mesh, l_iter); // §4
+                if gap <= dist { // false for a NaN gap
                     apply_ear_surgery(mesh, l_iter, dist, len_prev, len_next);
                     any_ears = true;
-                    l_first = l_iter; // §6.3 mid-walk reset
+                    l_first = l_iter; // §6.3: `l_iter` may be on a new edge now
                 }
             }
 
@@ -756,32 +775,42 @@ dissolve-degenerate. The operator is a thin driver layer over the
 
 ## 10. Convergence and the fixed-point pattern
 
-A single invocation of dissolve-degenerate runs one §5 / §6 / §7 cycle
-and returns. The §6 ear-clip surgery may *expose new short edges* (e.g.
-when an asymmetric ear surgery introduces a face-split diagonal whose
-length happens to be sub-tolerance), and those new short edges are not
-re-scanned by §5 — they only get collapsed if the §7 batch happens to
-include the corresponding diagonal flag.
+One call runs §5, §6 and §7 once. It can leave corners that a second call clips:
 
-For workflows that need full convergence, the standard pattern is a
-caller-driven fixed-point loop:
+- **A corner that the collapse makes.** Take a spike, with its tip at 0 and pairs of
+  vertices at distances 1, 2 and 3 down its two sides, nearly touching. Only the corner at the tip is
+  folded. The first call merges the pair at distance 1. The corner at the merged
+  vertex is now folded, between the pair at distance 2, and the second call clips
+  that. Each call merges one pair.
+- **A corner that the walk leaves** on the far piece of a split edge, or that it
+  tested too early (§6.3).
+
+For a fixed point, call the operator in a loop, with every edge then live as input.
+The edges that the previous call made are not in its input set.
 
 ```rust
-let mut iterations = 0;
-loop {
-    let edge_count_before = mesh.edge_count();
-    mesh.dissolve_degenerate(every_edge(), dist);
-    if mesh.edge_count() == edge_count_before { break; }
-    iterations += 1;
-    if iterations > MAX_ITERATIONS { break; } // safety cap
+for _ in 0..MAX_ITERATIONS {
+    let before = snapshot(mesh);               // positions and faces
+    mesh.dissolve_degenerate(mesh.edges(), dist);
+    if snapshot(mesh) == before { break; }
 }
 ```
 
-The MAX_ITERATIONS cap is critical: pathological inputs (e.g. a long
-chain of short edges where each collapse exposes a slightly different
-new short edge) could iterate without bound. In practice 4–8 iterations
-suffice for any well-formed input, but the operator itself does not
-guarantee convergence and callers must cap.
+Counts do not show that a call changed nothing. A surgery on an unequal ear
+adds a vertex and an edge, and the collapse can take away as many. Take these points at
+`z = 0` and `dist = 0.01`, with the faces `[3, 1, 0, 6, 7]` and `[2, 0, 1, 4, 5]` made in
+that order:
+
+| 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|
+| (0, 0) | (2, 0) | (1, 0.003) | (0, −0.004) | (5, 3) | (1, 4) | (−3, −3) | (1, −4) |
+
+The walk round `{0, 1}` starts in the second face. Its corner at 0 is clipped and
+`{0, 1}` is cut at 1 from vertex 0, so the folded corner at 1 in the first face is on
+the far piece and is left. The second call clips it. The mesh has 8 vertices, 9
+edges and 2 faces before the first call, after it, and after the second.
+
+Keep the cap. The operator does not guarantee that repeated calls settle.
 
 A common alternative is to interleave dissolve-degenerate with the
 operator that produced the degeneracy in the first place (e.g. run
@@ -844,18 +873,12 @@ the same vert. What a comparison has to take into account:
 - **Iteration order of the §6 ear-clip walk.** The walk visits radial
   cycles in edge order, then loops within a radial cycle in cycle
   order. The walk's outcome depends on whether the per-corner surgery
-  fires *first* on a loop or on the next loop reached by the radial step
-  (each may flag a different diagonal). On well-behaved input the two
-  outcomes converge
-  in the §7 batch; on adversarial inputs (multiple overlapping ear
-  candidates) the two outcomes may differ.
-- **Floating-point precision in the collinearity-error metric.** The
-  metric uses normalisation, which is sensitive to per-implementation
-  rounding. A corner whose true collinearity error is exactly `dist`
-  may be classified differently by the two implementations. Canonical
-  comparisons should tolerate this either by clipping inputs away from
-  the tolerance boundary or by treating boundary-case differences as
-  equivalent.
+  fires *first* on a loop or on the next loop reached by the radial step.
+  §6.3 has cases where the order decides whether a corner is clipped in this
+  call, and §6.1 has one where it decides which of two corners is.
+- **Rounding in the fold gap.** At `dist = 0` the rounding of the normalisation
+  decides which folds are clipped, so follow §4 exactly. At an ordinary `dist`, keep
+  test corners away from a gap of exactly `dist`.
 
 Strong A/B cases to cover (built on the fixtures in
 `bmesh-compat-tests/src/fixtures.rs` plus new fixtures the
@@ -863,7 +886,7 @@ dissolve-degenerate test file introduces):
 
 - **No-op on a clean mesh, `dist = 0`.** Pass every edge of a clean
   fixture (e.g. `grid_3x3`) with `dist = 0`. No short edges, no
-  collinear ears; the §5 and §6 marks fire on nothing; the §5 and §7
+  folded corners; the §5 and §6 marks fire on nothing; the §5 and §7
   batches are not invoked. Mesh unchanged. Pins the no-op fast path.
 - **No-op on a clean mesh, small positive `dist`.** Same input but
   `dist = 0.01`. Still no edges below tolerance; mesh unchanged. Pins
@@ -876,14 +899,26 @@ dissolve-degenerate test file introduces):
 - **Single triangle with all three edges short.** A triangle whose
   edges are all below `dist`. §5 merges its three verts at once; the
   triangle becomes a single vert. Pins the full-face collapse path.
-- **Single triangle with collinear verts, edges above `dist`.** A
-  triangle whose three verts are exactly collinear but whose edge
-  lengths exceed `dist`. §5 does not fire on any edge (all are above
-  tolerance). §6 fires on the middle vert (the corner sticks out by
-  zero, well below `dist`); §6.2.1's triangle case flags the
-  opposite edge; §7 collapses it; the triangle becomes a single edge
-  (and then collapses again because the §7 collapse pinches the face
-  closed). Pins the collinear-triangle ear-clip path.
+- **Single triangle with collinear verts, edges above `dist`.** Put the
+  vertices `a`, `b` and `c` on a line in that order, with every edge as input.
+  The corner at `b` is straight and stays. The corners at `a` and `c` are folded.
+  The pass reaches one of them first, say `c`, with sides `{b, c}` and `{a, c}`. It
+  is an unequal ear: `{a, c}` is cut at the distance of `b` from `c`, and the
+  diagonal joins the cut to `b`. What is left of the face is the triangle of `a`,
+  `b` and the cut. Its corner at `a` now has two equal sides, and its surgery flags
+  the same diagonal again. §7 merges the cut and `b`. Both triangles go, and the
+  edges `{a, b}` and `{b, c}` are left with no face. All three vertices stay in
+  place. With `a`, `b` and `c` at 0, 1 and 2 BMesh leaves 3
+  vertices, 2 edges and no face.
+- **A folded corner of each shape.** Use folds that are slightly open, and a
+  different value on each face corner, so that the merged corner's value shows which corners
+  met. Cover equal sides on a triangle and on a larger face, and a shorter
+  incoming and a shorter outgoing side. Add a straight corner that must stay.
+- **The walk.** Cover the cases of §6.3, in both orders of the faces round the edge.
+- **The limits of the corner test.** At `dist = 0`, cover a side of no length on each
+  side of the corner and on both, a right angle with a side just below and just above the
+  normalisation limit, and exact folds on which the reciprocal and a division
+  disagree. Cover two sides that overflow.
 - **Chain of three short edges in a row, iterative cleanup.** A
   fixture where three consecutive collinear edges are all below `dist`
   and lie on the boundary of an open strip. §5 collapses all three
@@ -898,10 +933,6 @@ dissolve-degenerate test file introduces):
   check rejects every edge); the short edge survives. Pins the
   "input set is a filter" property — the operator never cleans
   geometry the caller did not opt into.
-
-The first two test cases (no-op on clean) double as regression tests
-against false-positive cleanups; the later cases pin the per-edge and
-per-corner surgeries individually.
 
 ---
 
@@ -928,11 +959,9 @@ intent:
   heap-driven priority sweep, the `delimit` bitmask, and the π/2
   clamp.
 - **dissolve-degenerate** (this document) — input is an edge
-  candidate set; collapse short edges and clip near-collinear ear
-  loops within a *distance* tolerance. The first sibling whose work
-  is geometry-only (no caller-supplied topology decisions beyond the
-  candidate filter), and the only sibling that composes the
-  `collapse` BMOP rather than performing its own surgery.
+  candidate set; collapse short edges and clip corners folded back on
+  themselves, within a *distance* tolerance. It is the only sibling that composes the
+  `collapse` BMOP.
 
 The five together cover the full BMesh dissolve surface. Callers
 typically chain them: `dissolve-degenerate` as a pre-pass to ensure
