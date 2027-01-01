@@ -474,9 +474,11 @@ fn BM_vert_collapse_edge(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert,
 
 /// The general form. It first blends `v_kill`'s own layers, and its corners in
 /// the faces that run along `e_kill` towards it, by `t` towards the far
-/// endpoint. The far endpoint is not written. It then collapses as above, or with
-/// `join_faces` joins the faces at `v_kill` and splits the result
-/// (operators/DISSOLVE_VERTS.md §6.6).
+/// endpoint. At `t = 1` the vertex takes every layer of the far endpoint
+/// (BMESH.md §10.4.2), and the corners only the layers that interpolate
+/// (operators/DISSOLVE_VERTS.md §6.6). The far endpoint is not written. It then
+/// collapses as above, or with `join_faces` joins the faces at `v_kill` and
+/// splits the result (the same §6.6).
 fn BM_vert_collapse_faces(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert, t: f32,
                           delete: bool, join_faces: bool,
                           kill_degenerate_faces: bool,
@@ -1255,8 +1257,12 @@ fn BM_loop_interp_from_face(mesh: &mut Mesh, dst: Loop, src_face: Face,
                             interp_vertex_layers: bool, interp_multires: bool);
 /// Blend a new vertex's attributes from a face's vertices.
 fn BM_vert_interp_from_face(mesh: &mut Mesh, dst: Vert, src_face: Face);
-/// Blend an element's attributes from a weighted set of source vertices/edges/
-/// faces. `t` is the source-A → source-B interpolation parameter.
+/// Write `dst`'s attribute layers from two vertices, or from two edges. `t` runs
+/// from `src_a` at 0 to `src_b` at 1. Strictly between, each layer blends under its
+/// own policy. At `t <= 0` every layer is copied from `src_a`, and at `t >= 1` from
+/// `src_b`, layers with no interpolation included; nothing is written if that
+/// source is `dst`. Position, normal and flags are not written. BMESH.md §10.4.2
+/// lists the callers of the vertex form.
 fn BM_data_interp_from_verts(mesh: &mut Mesh, src_a: Vert, src_b: Vert,
                              dst: Vert, t: f32);
 fn BM_data_interp_from_edges(mesh: &mut Mesh, src_a: Edge, src_b: Edge,
@@ -1277,13 +1283,13 @@ fn BM_face_interp_multires(mesh: &mut Mesh, dst_face: Face, src_face: Face);
 **Porting note.** To stay equivalent to BMesh (see
 [`MESH_COMPARISON.md`](MESH_COMPARISON.md)), the compatibility layer must fire
 the equivalent interpolation at the *same* creation sites: a new
-vertex from `BM_edge_split` interpolates from the edge's endpoints; a new loop
-from `BM_face_split` copies the original corner at its vertex; a loop at a vertex
-that `BM_face_split_n` inserts is blended from the whole face as it was before the
-split (RADIAL_EDGE_STRUCTURE.md §8.3.2). And it
-must apply the **per-layer-type** policy at each of those sites: the policy is a
-property of the layer's *type*, not of whether its values look numeric, and it is
-enumerated in [`BMESH.md`](BMESH.md) §10.1.4. (An earlier revision of this note
+vertex from `BM_edge_split` interpolates from the edge's endpoints, or copies one
+of them whole at `t <= 0` or `t >= 1`; a new loop from `BM_face_split` copies the
+original corner at its vertex; a loop at a vertex that `BM_face_split_n` inserts is
+blended from the whole face as it was before the split (RADIAL_EDGE_STRUCTURE.md
+§8.3.2). And it must apply the **per-layer-type** policy at each of those sites: the
+policy is a property of the layer's *type*, not of whether its values look numeric,
+and it is enumerated in [`BMESH.md`](BMESH.md) §10.1.4. (An earlier revision of this note
 said that integer "id" layers must use nearest/copy rather than a numeric blend.
 That was **wrong** and is retracted: the 32-bit integer property layer genuinely
 blends — a float-accumulated weighted sum, rounded half away from zero — while the

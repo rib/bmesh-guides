@@ -583,14 +583,18 @@ The implementation calls these at element-creation sites in the Euler operators:
   two endpoints, and each new loop from the two loops it was spliced between in
   the face cycle. A layer whose type does not interpolate keeps the copy, and
   [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §10.1 says which element
-  it copies.
+  it copies. At the ends of the factor's range the vertex is copied, not blended:
+  at `t <= 0` it takes every layer of the endpoint `t` is measured from, and at
+  `t >= 1` every layer of the other endpoint, layers with no interpolation
+  included (§10.4.2). Its position, stored normal and flags are not part of that
+  copy. The loops have no such copy: they are blended at every factor.
 - **Split face, make edge** — the new face copies the source face's data; each
   new loop copies the corresponding corner of the original face; the fresh
   interior edge takes default values.
-- **Collapse / merge** — the merge operators (weld, remove doubles, point
-  merge, collapse) keep the surviving vertex's data unchanged and blend no
-  vertex data; the bridge-loops merge is the one that blends each merged pair
-  (§10.4.5).
+- **Collapse / merge** — the edge collapse and the merge operators (weld, remove
+  doubles, point merge, collapse) keep the surviving vertex's data unchanged and
+  blend no vertex data. The bridge-loops merge and the decimate tool's own edge
+  collapse do blend the survivor (§10.4.5).
 - **Separate / duplicate** — duplicates copy their source verbatim.
 - **Poke (fan-triangulate a face)** — the new centre vertex and the spawned
   triangles' centre loops are resampled from the face's corners at the centre
@@ -1132,6 +1136,14 @@ Copying an element duplicates every layer as stored, these included. Where a
 guide says that an operator copies a corner, a blend at weight 1 is therefore no
 substitute.
 
+**The vertex-pair blend copies at its ends.** This blend (§10.4.2) takes two
+vertices and a factor `t`. It applies the per-layer policy only for `0 < t < 1`.
+At `t <= 0` it copies every attribute layer of the first vertex, and at `t >= 1`
+every attribute layer of the second, layers with no interpolation included.
+Position, stored normal and flags are not attribute layers, so the copy leaves
+them alone. The corner blend of an edge split has no such copy. At factor 0 or 1
+it is a blend at weight 1, with the limits listed above.
+
 > **Retraction.** Earlier revisions of this guide (and, until this revision, the
 > porting note in [`BMESH_API.md`](BMESH_API.md) §11, the closing convention
 > paragraph of [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §10, and a
@@ -1141,11 +1153,12 @@ substitute.
 > it is wrong in the *opposite* direction for the 8-bit and vector integer types,
 > which are not merely "nearest" but are not written *at all*. There is no
 > nearest-source policy anywhere in this taxonomy. A source value appears unchanged
-> at the destination for one of three reasons: a blend at weight 1, within the
-> limits above; a blend over sources that all agree, up to the rounding above; or
-> the copy made when the element was created, which a layer without interpolation keeps
+> at the destination for one of four reasons: a blend at weight 1, within the
+> limits above; a blend over sources that all agree, up to the rounding above; the
+> vertex-pair blend's copy at `t <= 0` or `t >= 1`; or the copy made when the
+> element was created, which a layer without interpolation keeps
 > ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §10.1 gives it for the
-> edge split). The blend itself never picks a winner.
+> edge split). The per-layer policy itself never picks a winner.
 
 Because the weight vector is computed once per query point, the per-loop layers
 and the per-vertex layers of the same query corner are blended by the *identical*
@@ -1440,13 +1453,55 @@ mirror, and reconciling two meshes' group lists when they are joined.
   elements at the creation sites of §10.
 - **Free.** Releases the entry array.
 
-The vertex-pair blend, which takes two vertices and a factor `t` and is used by
-edge split and the bridge-loops merge, copies instead of blending at the ends of
-its range. With `t <= 0` it copies the first vertex and with `t >= 1` the second,
-and it does nothing when the destination is the vertex it would copy. An edge
+The vertex-pair blend takes two vertices, a factor `t` and a destination vertex,
+which may be one of the two. It acts on all the destination's attribute layers,
+not only on this one:
+
+| Factor | What the destination gets |
+|---|---|
+| `t <= 0` | a copy of every layer of the first vertex, or no write if it is the first vertex |
+| `0 < t < 1` | each layer's blend at weights `1 - t` and `t`; a layer whose type has no interpolation keeps the destination's value |
+| `t >= 1` | a copy of every layer of the second vertex, or no write if it is the second vertex |
+
+The copies include the layers with no interpolation, such as strings. They do not
+include position, stored normal or flags, which are not attribute layers. An edge
 split at a factor of exactly 0 or 1 therefore gives the new vertex a verbatim
-copy of the nearer endpoint. Any factor strictly between goes through §10.4.3
-and rewrites the row.
+copy of an endpoint's row. Any factor strictly between goes through §10.4.3 and
+rewrites the row. The corner blend of an edge split has no such copy at its ends
+(§10.1.4).
+
+The kernel, the operators and the decimate tool call this blend in four places:
+
+| Caller | First vertex | Second vertex | Destination | What can be observed |
+|---|---|---|---|---|
+| Edge split, and every operator that cuts an edge with it | the endpoint `t` is measured from | the other endpoint | the new vertex | Always |
+| Vertex collapse, plain or face-joining | the collapsed vertex | the far end of the killed edge | the collapsed vertex | Only where the collapsed vertex stays in the mesh (§10.4.5) |
+| Bridge-loops merge, at `merge_factor` | loop A's vertex | loop B's vertex | loop B's vertex | On each loop B vertex that stays; at `merge_factor >= 1` nothing is written |
+| The decimate tool's edge collapse | the survivor | the removed vertex | the survivor | Whenever the blend runs; at `t <= 0` nothing is written |
+
+- **The vertex collapse** is the one the dissolve operators and the single-vert
+  helper use ([`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.6). It
+  takes a factor, but every caller in the kernel, the operators and the tools passes
+  1, so the collapsed vertex takes every layer of the far end. The write comes before
+  the valence test and before the collapse joins any face. On the face-joining route
+  the vertex can have more than two edges. The general edge collapse is a different
+  operation and writes no vertex data.
+- **The bridge-loops merge** welds loop A onto loop B after the blend. In chain mode
+  the next pair reads that loop B as its loop A, blended row included, and then
+  removes it. Only the last loop stays
+  ([`operators/BRIDGE_LOOPS.md`](operators/BRIDGE_LOOPS.md) §8.1). §8.2 there covers
+  loops that share a vertex.
+- **The decimate collapse** projects the position it chose for the survivor onto the
+  line of the edge. `t` is that point's fraction of the way from the survivor to the
+  removed vertex, not clamped. If the two ends differ by at most `f32::EPSILON` on
+  every axis, `t` is 0.5. The blend runs only if the mesh has a vertex layer whose
+  type interpolates. Without one, a string layer on the survivor is unchanged even at
+  `t >= 1`.
+
+Callers elsewhere are outside the scope of this guide. Sculpting's dynamic topology
+blends a new vertex at 0.5. The scripting interface has a method that writes a vertex
+from two others, and it exposes the vertex collapse with a factor of the caller's
+choice. It clamps both factors to 0–1.
 
 Duplicate and split can write into a second mesh. That copy pairs each layer of
 the destination mesh with the source layer of the same type and name, which for
@@ -1552,15 +1607,17 @@ Two orders are fixed by the rule:
   which each first contributed. No kernel rule reads stored order (§10.4.6), so
   it is not part of the contract.
 
-Every creation site of §10 that blends vertex data runs this rule: an edge split
-strictly between its endpoints and every subdivide cut built on one, the poke
-centre, the vertex resample of inset's `use_interpolate`, bevel's vertex
-resample, grid fill's interior vertices, and the bridge-loops merge. The exact
-on-corner and on-edge cases of §10.1.3 do not bypass it; they only choose the
-weight vector. A vertex resampled at its own unmoved position, with weight 1 at
-itself and 0 elsewhere, comes back with its zero entries dropped, repeated
-groups merged, weights above 1 clamped and its entries reversed. Its neighbours'
-groups stay out, because their blend weights are zero.
+Every site that blends vertex data runs this rule: an edge split strictly between
+its endpoints and every subdivide cut built on one, the vertices inserted by the
+n-point split ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8.3.2), the
+poke centre, the vertex resample of inset's `use_interpolate`, bevel's vertex
+resample, grid fill's interior vertices, and the bridge-loops merge and the decimate
+tool's collapse at a factor strictly between 0 and 1. The exact on-corner and on-edge
+cases of §10.1.3 do not bypass it; they only choose the weight vector. A vertex
+resampled at its own unmoved position, with weight 1 at itself and 0 elsewhere, comes
+back with its zero entries dropped, repeated groups merged, weights above 1 clamped
+and its entries reversed. Its neighbours' groups stay out, because their blend
+weights are zero.
 
 #### 10.4.4 Membership versus zero weight
 
@@ -1603,20 +1660,25 @@ sites §10 lists.
   doubles, point merge, collapse and edge collapse blend no vertex data, and the
   removed vertex's row is freed with it. Collapse moves the survivor to the
   centroid of the merged vertices but leaves its row alone, so the other
-  vertices' groups are lost. The bridge-loops merge option is the exception: it
-  combines each vertex pair with the vertex-pair blend of §10.4.2 at the merge
-  factor.
-- **Dissolve** creates no vertices, and the remaining vertices keep their rows.
-  Dissolving a two-valence vertex blends into the vertex being removed, which
-  leaves nothing observable.
+  vertices' groups are lost. Two merges are exceptions and write the survivor with
+  the vertex-pair blend of §10.4.2: the bridge-loops merge option, at the merge
+  factor, and the decimate tool's edge collapse, at a factor taken from the
+  survivor's new position.
+- **Dissolve** writes the row of each vertex it collapses: the vertex takes every
+  layer of the far end of the killed edge (§10.4.2). Where the vertex is then
+  deleted, the write leaves nothing observable. It shows where the vertex stays: the
+  collapse refuses it, the face join fails, or the joined face still has it as a
+  corner ([`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.6). A direct
+  call of the collapse with `delete` clear also leaves it. Every other vertex that
+  remains keeps its row.
 - **Weight readers.** Two tools can read a group's weight: bevel, to scale a
   vertex-only bevel's offset per vertex, and wireframe, to scale thickness. Each
   reads only when its caller passes a group index, and bevel also needs its
   caller to pass the rows. The operator entry points pass no group, so no
   operator reads weights; weighting by group is a modifier feature outside
-  kernel scope. The decimate tool takes a per-vertex weight
-  array that its modifier extracts from a group, and never reads the layer
-  itself.
+  kernel scope. The decimate tool weights its collapses from a per-vertex array
+  that its modifier extracts from a group, not from the layer. It reaches the layer
+  only through the vertex-pair blend.
 
 Everything else that reads or edits group weights, from weight painting and
 normalising to the armature and other deform modifiers, is editor, object or

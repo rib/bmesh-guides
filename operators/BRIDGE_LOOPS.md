@@ -1206,8 +1206,10 @@ here — there is nothing to pad and no length to reconcile. After alignment
 in lockstep and each A vertex is mapped onto the matching B vertex — **A is
 the removed side**, B survives. Before welding, each B vertex's position
 is moved along the A→B segment by `merge_factor` (`interp(A_i, B_i,
-merge_factor)`) and its vertex customdata is blended from A by the same
-fraction, so the merged loop sits at the chosen point between the two inputs.
+merge_factor)`), so the merged loop sits at the chosen point between the two
+inputs. Its vertex layers are written by the vertex-pair blend from A to B at the
+same factor, which copies every layer of A at `merge_factor <= 0` and leaves B's
+layers alone at `merge_factor >= 1` ([`../BMESH.md`](../BMESH.md) §10.4.2).
 The pair's vertex→vertex map is then handed to the **weld-verts**
 operator ([`WELD_VERTS.md`](WELD_VERTS.md)), which removes the A vertices,
 rewires their incident edges and faces onto the surviving B vertices, and
