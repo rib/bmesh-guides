@@ -6153,10 +6153,12 @@ For the `cuts = 1` core the per-face working set is a handful of vert handles.
 
 ## 11. Inverse
 
-Subdivide-edges' rough inverse is **unsubdivide** (and, for the regular
-grid case, dissolving the inserted midpoint verts and inner verts to
-merge the fragments back). It is only an inverse in the regular-grid
-sense: a uniformly-subdivided quad can be un-subdivided by dissolving the
+No operator is an exact inverse. **Unsubdivide** coarsens a grid, but one step
+removes the midpoints or the inner verts and never both. Two steps can restore a
+grid of at least 2 × 2 quads that was cut once, if the seed of each is an original
+vertex, which depends on the storage order ([`UNSUBDIVIDE.md`](UNSUBDIVIDE.md) §2).
+A strip one quad wide is not restored. A
+uniformly-subdivided quad can be restored by dissolving the
 inner vert and the four rim midpoints (each an edge-pair after the
 fragments merge), restoring the original quad. An irregular subdivide
 (mixed cut counts per face) has no clean inverse because the fragment

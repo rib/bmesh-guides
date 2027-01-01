@@ -3929,7 +3929,7 @@ other rows follow from the operators' definitions and have not been tested by a 
 | `dissolve_faces` | it joins each region once |
 | `join_triangles` | a join fails only on two triangles over the same three vertices |
 | `connect_verts_concave` | the pieces it joins meet only along the diagonal between them |
-| `unsubdivide` | the joins at a vertex are of triangles that meet only along its spokes, so none of them fails. The last join at a boundary vertex can fail ([`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.7) and leave marks for the rest of the run. In 12,000 random meshes built around such a join, 698 ended with it refused and none showed a mark |
+| `unsubdivide` | not ruled out. A join at a vertex fails if two of its edges run to one neighbour ([`operators/UNSUBDIVIDE.md`](operators/UNSUBDIVIDE.md) §5.1), and the last join at a boundary vertex can fail ([`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.7). Either can leave marks for the rest of the run. In 12,000 random meshes built around the last join, 698 ended with it refused and none showed a mark. The first case has not been searched |
 
 *Callers.* None of them writes edge, face or corner data on the result.
 

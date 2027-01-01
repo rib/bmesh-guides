@@ -2527,7 +2527,9 @@ anchor = `f0`'s closing edge `{0,2}`, so branch (ii); donor = fixture face
 ("tee") verts, and that citation is sound: a tee is a two-face fan by
 definition (the eligibility table of [`UNSUBDIVIDE.md`](UNSUBDIVIDE.md) §3
 *defines* a tee as 2 boundary + 1 interior spoke), so it always lands in (i)
-or (ii) and always dissolves cleanly. **Any other caller that hands a
+or (ii). The vertex goes, unless both its boundary edges run to one neighbour: the
+join across the inner edge is then refused. If an edge already joined its two outer
+neighbours, a last join can follow in (i) ([`UNSUBDIVIDE.md`](UNSUBDIVIDE.md) §5.1). **Any other caller that hands a
 `k ≥ 3` boundary vert to this helper is in the `R` table above**, where the
 default expectation — "the vertex goes away" — is wrong more often than it
 is right.

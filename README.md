@@ -1167,27 +1167,19 @@ its Euler-operator core:
     disk/radial walk and the split Euler operators it stands on).
 
 51. **[`UNSUBDIVIDE.md`](operators/UNSUBDIVIDE.md)** — the **unsubdivide**
-    operation: BMesh's pattern-based grid coarsening, a result close to
-    *undoing* a uniform single-cut subdivide. Takes a set of vertices and
-    an `iterations` count and dissolves an **every-other** subset of them so
-    that `2 × 2` blocks of grid cells merge back into one larger cell. This
-    chapter documents the **foundational core** (a single step over a
-    regular quad grid) to implementable depth: the §3 per-vertex eligibility
-    test (interior-cross / interior-tri-fan / boundary-tee / wire-pair
-    shapes, counted by incident-edge radial mix), the §4 two-colour flood
-    fill that picks an independent set of grid-parity verts (the
-    `INIT`/`IGNORE`/`COLLAPSE` marking and the alternating front expansion),
-    and the §5 per-vertex fan-merge dissolve (the n-gon corner-cut pre-pass
-    + manifold-fan join / boundary edge-collapse / wire collapse) with the
-    §5.2 element-count delta and the §5.3 `iterations` early-out. The
-    multi-step convergence detail, partial-region border shapes, irregular
-    /non-grid behaviour, and sculpt/multires aspects are surveyed as
-    **deferred parity rows** (§7). It is the conceptual inverse of the
-    four-edges-cut quad plus-split of
-    [`SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) §5.4, and reuses the
-    fan-merge of [`DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §2 / §6
-    plus the split Euler operators of
-    [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8.
+    operation: BMesh's pattern-based coarsening. Takes a set of vertices and
+    an `iterations` count. Each step two-colours the eligible vertices and
+    dissolves one colour, which on a quad grid leaves triangles and quads. One
+    step does not undo a subdivide, and two can on a grid of at least 2 × 2
+    quads, depending on the storage order (§2). Covers the §3 eligibility test
+    (interior cross, interior tri-fan, boundary tee and wire pair, by the
+    number of faces on each edge), the §4 flood fill and what it does on odd
+    cycles, the §5 corner cuts and single-vertex dissolve with the count of
+    faces a step leaves and the `iterations` loop, partial selections and
+    their borders (§6), fans and mixed patches (§7.1, §7.2), and edges of
+    three or more faces, bowties and wire edges (§7.3). Uses the helper of
+    [`DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.7 and the face split
+    of [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8.3.
 
 52. **[`CONVEX_HULL.md`](operators/CONVEX_HULL.md)** — the **convex hull**
     operation: take an input vertex set, compute the 3D convex hull of the
