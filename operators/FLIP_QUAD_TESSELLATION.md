@@ -106,11 +106,10 @@ loop's data, only signals that a cached derived array is stale.
 ## 3. Why the start governs the tessellation diagonal
 
 A quad is rendered (and fan-triangulated) by splitting it into two triangles. The
-simplest, deterministic rule — the one a renderer's per-face tessellation and the
-`FIXED` quad method of
-[`BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) both use —
-**fans the
-quad from its first corner**: with corners `c0 c1 c2 c3` in start order, emit
+simplest rule **fans the quad from its first corner**. The `FIXED` quad method of
+[`BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) §6.1 always
+uses it, and the default form of render-time tessellation (§1.1 there) uses it for a
+convex quad. With corners `c0 c1 c2 c3` in start order, emit
 triangles `(c0, c1, c2)` and `(c0, c2, c3)`. Both triangles share the edge
 `c0–c2`, so:
 
@@ -282,7 +281,10 @@ buildable on the existing FFI for the *capture* side:
    non-boundary edges its two triangles share — the diagonal, as an unordered pair
    of vertex positions. A start advance flips that pair from `{v0,v2}` to
    `{v1,v3}`. This observes the operator's *stated* effect directly, without
-   altering topology. **The fixture must be a _convex_ quad** (four distinct,
+   altering topology. Use the default form of tessellation
+   ([`BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) §1.1).
+   The beauty form scores the diagonals, so its choice follows the start only when
+   the scores are equal. **The fixture must be a _convex_ quad** (four distinct,
    non-collinear vertex positions enclosing a convex polygon). Convexity is
    load-bearing here, not incidental: per
    [`BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) §5 the

@@ -19,8 +19,8 @@ n-gon, and both share a single algorithmic core:
   For each face the operator emits one or more "looptris" — triples of
   loop references that point back into the existing face's loop cycle —
   into a side table sized at `total_loops - 2 * total_faces` entries. The
-  consumer reads this table to draw the mesh; the face is otherwise
-  untouched. Re-running tessellation just refills the table.
+  consumer reads this table to draw the mesh. Re-running tessellation just
+  refills the table. It comes in several forms (§1.1).
 
 - **The triangulate operator** (the destructive path, conceptually anchored
   at `BM_face_triangulate` / the high-level `triangulate` BMesh operator).
@@ -31,8 +31,7 @@ n-gon, and both share a single algorithmic core:
   the triangulation. Multi-resolution displacements get a special-cased
   interpolation through the source face's center.
 
-Both contexts make the **same algorithmic choice for what the triangles
-look like**. The choice splits three ways by face vertex count:
+Both contexts split three ways by face vertex count:
 
 | `n` | What happens |
 |---|---|
@@ -40,12 +39,10 @@ look like**. The choice splits three ways by face vertex count:
 | 4   | One of two diagonals, picked by a small policy (the quad is the only place a *policy* enters). |
 | ≥5  | Project to 2D, run an ear-clipping triangulator, optionally refine by edge-swap beautification. |
 
-The destructive (operator) path adds two things the render-time path does
-not have: a small policy enum for the quad case (five choices, e.g. shortest
-diagonal vs. flip-aware beautify), and a *beautify* flag for the n-gon case
-that runs the same diagonal-swap refinement the render-time `_beauty` entry
-point uses. The 3D → 2D projection setup, the ear-clipping kernel, and the
-beautify kernel are shared verbatim between the two contexts.
+The two contexts share the 3D → 2D projection, the ear-clipping kernel and the
+beautify kernel. They differ in how a quad's diagonal is chosen: the operator has
+five policies (§6), and tessellation has the rules of §5. Both run the beautify
+pass (§8) on an n-gon only when asked to.
 
 This guide is *not* a parity reference for every consumer of the
 triangulated output. It says nothing about GPU buffer layout, draw-batching,
@@ -60,6 +57,32 @@ triples of vertex indices come out?
 > downstream surgery that the operator performs to install the new faces in
 > the mesh. The latter is plain face-creation work and isn't
 > triangulation-specific.
+
+### 1.1 The forms of tessellation
+
+| Form | Works on | Quad | Face of five or more corners |
+|---|---|---|---|
+| default | every face | flip check on the positions (§5.1) | ear clip (§7) |
+| refreshing | every face | as default | as default |
+| beauty | every face | the better-scored diagonal (§5.4) | ear clip, then beautify (§8) |
+| single-face | one face | ear clip (§5.5) | ear clip |
+| single-face, fixed quad | one face | always 0–2 (§5.5) | ear clip |
+
+The refreshing form first recomputes and stores the normal of every face, triangles and
+quads included ([`BMESH.md`](BMESH.md) §11.1). Vertex normals stay as they were. Then it does what the default form does. The
+other forms leave the stored normals as they are. An implementation that triangulates one
+face at a time gets the same result when the caller updates the face's normal first.
+
+Each form writes triples of corners. A form that works on every face writes the triples of
+one face after another, in the order in which the mesh iterates its faces. Within a face, the
+order of the triples and the first corner of each are part of the result:
+
+| Face | Triples |
+|---|---|
+| triangle | `(0, 1, 2)` from the face's first loop (§4) |
+| quad, unless ear-clipped | §5.2 |
+| ear-clipped quad | the kernel's output (§7.6); §5.5 gives it for a simple quad |
+| larger face | the kernel's output (§7.6), as the beautify pass rewrites it in the beauty form (§8.4) |
 
 ---
 
@@ -88,18 +111,43 @@ structure (see [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §3.4)
 and the dispatch is not expected to handle it. Callers ensure `n >= 3`
 before invoking either path.
 
-For the n-gon path the caller also ensures that face's cached normal is up to
-date — the projection in §3 needs it. Render-time tessellation has an explicit
-"recompute normals first" mode that updates the face normal from the geometry
-just before dispatching; otherwise the path assumes the cache is current. The
-operator path assumes the cache is current and asserts on it.
+Every path that projects (§3) reads the face's **stored** normal and does not check it
+against the positions. The one exception is the operator's BEAUTY policy for quads, which
+computes its own:
+
+| Path | Normal it reads |
+|---|---|
+| triangle | none |
+| quad: default, refreshing, fixed | none |
+| quad: beauty form (§5.4) | stored |
+| quad: single-face ear clip (§5.5) | stored |
+| quad: operator (§6) | none; BEAUTY computes a fresh one (§8.6) |
+| n-gon: every form, and the operator | stored |
+
+A stale or zero stored normal therefore changes which triangles come out. An implementation
+that computes a fresh normal here differs from BMesh on such a face. Take this convex
+pentagon, counter-clockwise seen from above:
+
+```text
+corner    0        1        2        3          4
+         (0, 0)   (4, 0)   (4, 1)   (2, 1.5)   (0, 1)
+```
+
+| Stored normal | Default form gives |
+|---|---|
+| up, as the face turns | `(4, 0, 1)`, `(1, 2, 3)`, `(1, 3, 4)` |
+| down, or zero | `(4, 0, 1)`, `(2, 3, 4)`, `(1, 2, 4)` |
+
+§7.5 explains the second row. To triangulate by the current positions, refresh the normal
+first, as the refreshing form does (§1.1).
 
 ---
 
 ## 3. 3D → 2D projection
 
-The ear-clipping algorithm (§7) and the quad-flip detection in §5/§6 both
-operate on 2D positions. BMesh produces them by **projecting the polygon
+The ear-clipping algorithm (§7), the beautify pass (§8) and the scored quad
+splits (§5.4, §8.6) operate on 2D positions. The flip checks of §5.1 and §6.3
+work in 3D. BMesh produces the 2D positions by **projecting the polygon
 onto the plane perpendicular to its normal**.
 
 Given a unit face normal `n`, build a 3 × 3 frame `M` such that
@@ -137,10 +185,10 @@ A parity implementation must feed the kernel a clockwise polygon with hint
 triangulation, but every triangle faces against the normal and the diagonals
 can differ, because the kernel walks the cycle backwards (§7.1).
 
-Both render-time entry points, default and `_beauty`, use the negated frame
-and hint `+1` for faces of five or more corners. In triangulation, the
-non-negated frame appears only where a quad's two diagonals are scored with the
-cost rule of §8.2: `_beauty` builds it from the stored normal, and the
+Every form of tessellation (§1.1) uses the negated frame and hint `+1` for faces
+of five or more corners, and so does the single-face form for a quad. In
+triangulation, the non-negated frame appears only where a quad's two diagonals are
+scored with the cost rule of §8.2: the beauty form builds it from the stored normal, and the
 operator's BEAUTY policy from the fresh normal of §8.6. That rule compares the
 signs of areas with each other and otherwise uses magnitudes, so mirroring the
 quad does not change its result.
@@ -161,9 +209,8 @@ loops_out[2] = face.first_loop.next.next
 
 That is the entire algorithm. No projection, no helper structures.
 
-Render-time tessellation optionally recomputes the face normal here from
-the three vertex positions before emitting, so the cached `face.no` reflects
-the geometry the tessellation was built from. The operator path does not
+The refreshing form of tessellation (§1.1) also recomputes and stores the normal of
+a triangle. The operator path does not
 hit this branch — its caller filters faces with `face.len > 3` before
 invoking it (a triangle has nothing to triangulate).
 
@@ -171,8 +218,9 @@ invoking it (a triangle has nothing to triangulate).
 
 ## 5. The quad path — render-time variant
 
-For `n == 4`, render-time tessellation emits two triangles, picking
-between the two possible diagonals using a single fast check.
+For `n == 4`, tessellation emits two triangles. §5.1 to §5.3 describe the default and
+refreshing forms, which pick the diagonal with a single fast check. §5.4 describes the
+beauty form and §5.5 the single-face form.
 
 The default split is the **0–2 diagonal**: triangles `(0, 1, 2)` and
 `(0, 2, 3)`, where the indices index into the four loops in cycle order.
@@ -264,6 +312,79 @@ A flat quad whose two triangles both have area is not a tie. The product is then
 the product of the two areas, negative if the triangles face the same way and positive if
 not.
 
+### 5.4 The beauty form
+
+The beauty form projects the four corners with `face_frame` of the stored normal, not
+negated (§3.1). It then scores the two diagonals with the cost rule of §8.2, including the
+guards of §8.3 without the lock. The extra tests of §6.3 and §8.6 do not apply here. Corners 0 to 3 are `v1` to `v4`, so 1–3 is the existing
+diagonal and 0–2 the candidate:
+
+```text
+cost < 0   →  split 0–2
+otherwise  →  split 1–3
+```
+
+The triples are those of §5.2. With the guards, the cases are:
+
+| Diagonals usable in the projection | Split |
+|---|---|
+| both, 0–2 scores higher | 0–2 |
+| both, 1–3 scores higher | 1–3 |
+| both, equal scores | 1–3 |
+| only 0–2 | 0–2 |
+| only 1–3 | 1–3 |
+| neither | 1–3 |
+
+A diagonal is usable when its two triangles turn the same way and neither has a near-zero
+area (§8.3). In a flat concave quad only the diagonal from the concave corner is usable.
+
+Examples, with `z = 0` and the stored normal up to date:
+
+| Quad | Default form | Beauty form |
+|---|---|---|
+| unit square `(0,0) (1,0) (1,1) (0,1)`: equal scores | 0–2 | 1–3 |
+| `(-3,0) (0,-1) (3,0) (0,1)`: short across 1–3 | 0–2 | 1–3 |
+| `(0,-1) (3,0) (0,1) (-3,0)`: short across 0–2 | 0–2 | 0–2 |
+| `(0,0) (1,0) (2,0) (1,1)`: corner 1 on the line from 0 to 2 | 0–2 | 1–3 |
+| `(0,0) (2,0) (0,1) (1,1)`: crosses itself, neither usable | 1–3 | 1–3 |
+
+On the fourth quad the default form keeps 0–2, although one of its triangles has no area
+(§5.3).
+
+The stored normal decides which plane the quad is scored in. A zero normal gives the frame
+that drops `z` ([`BMESH.md`](BMESH.md) §10.1.1). The quad `(0,-1,0) (0.5,0,3) (0,1,0)
+(-0.5,0,-3)` is short across 0–2 and splits there with its own normal. With `z` dropped it
+is short across 1–3, so a stored normal of zero or along `z` splits it on 1–3. If the stored
+normal shows the quad edge-on, neither diagonal is usable and it splits on 1–3.
+
+The operator's BEAUTY policy (§6.3) also splits on 1–3 when the scores are equal, but on
+0–2 when both diagonals flip. It reads no stored normal (§8.6).
+
+### 5.5 The single-face form
+
+The single-face form has an option that fixes the split of a quad.
+
+**With the option**, a quad always splits on 0–2, as in §5.2. Nothing is checked, so a quad
+that is concave at corner 1 or 3 gets triangles that overlap.
+
+**Without it**, a quad goes through the ear-clipping path of a larger face: the negated
+projection along the stored normal (§3.1), then the kernel (§7). A flat quad that does not
+cross itself, has no straight corner and has its own normal stored gives:
+
+| Quad | Triples |
+|---|---|
+| convex, or concave at 1 or 3 | `(3, 0, 1)`, `(1, 2, 3)` |
+| concave at 0 or 2 | `(0, 1, 2)`, `(0, 2, 3)` |
+
+A convex quad is cut along 1–3, where the default form cuts it along 0–2. For a cut along
+1–3 the first triple starts at corner 3, not at corner 0 as in §5.2.
+
+With a stored normal that is zero or points the wrong way, the kernel can take a concave
+corner for a convex one (§7.5). The quad `(0,0) (1,0.5) (2,0) (1,1)`, counter-clockwise and
+concave at 1, then gives `(0, 1, 2)` and `(0, 2, 3)`, which overlap.
+
+The option changes nothing for a triangle or a face of five or more corners.
+
 ---
 
 ## 6. The quad path — operator variant
@@ -271,7 +392,7 @@ not.
 The destructive (operator) path supports the same quad case as
 render-time but with a five-way policy enum picked by the user. Four
 of the five policies are geometric heuristics; the fifth (BEAUTY) tests
-both diagonals for a flip, where §5 tests only 0–2, then compares their
+both diagonals for a flip, where §5.1 tests only 0–2, then compares their
 cost (§6.3).
 
 ### 6.1 The five policies
@@ -375,8 +496,7 @@ to choosing whether `l_v1` is the original first loop or its successor.
 
 ## 7. The n-gon ear-clipping path
 
-For `n >= 5` (and the n-gon entry of the operator, which also handles
-`n == 4` for some code paths), BMesh runs an **ear-clipping** triangulator
+For `n >= 5`, and for a quad in the single-face form (§5.5), BMesh runs an **ear-clipping** triangulator
 on the 2D projection from §3. Ear-clipping is Meisters' classic
 algorithm with several practical refinements; this section describes the
 specific shape BMesh uses.
@@ -729,7 +849,9 @@ not mirror. What happens next depends on how the face winds seen from `+z`:
 - A face whose plane contains the `z` axis projects to a segment. Every corner
   is tangential and the pass-2 and fallback picks clip it.
 
-Quads never reach this path; their split (§5, §6) reads no normal.
+A quad reaches this path only in the single-face form (§5.5). The beauty form also reads the
+stored normal of a quad, to score its diagonals (§5.4). The other quad splits read no stored
+normal (§2).
 
 ### 7.6 Output winding
 
@@ -889,7 +1011,7 @@ Only the `beautify_fill` operator sets `lock_degenerate`
 ([`operators/BEAUTIFY_FILL.md`](operators/BEAUTIFY_FILL.md) §4.2). It projects each pair
 of triangles into a plane of its own, so repeated swaps out of a flipped state could turn
 faces over. Triangulation never sets it: not in the n-gon pass, not for the quads of
-`_beauty` tessellation, and not for the operator's BEAUTY quads (§8.6).
+the beauty form (§5.4), and not for the operator's BEAUTY quads (§8.6).
 
 ### 8.4 The iterative pass
 
@@ -973,18 +1095,17 @@ face of 256 corners. A limit of `10 * n * n` for `n` corners is far above that.
 
 ### 8.5 When beautify runs
 
-- Render-time tessellation has **two separate entry points**: the
-  default one (no beautify) and `_beauty` (with beautify, used for
-  preview and final-render passes that can afford the extra cost).
-  The default entry point is the hot path; `_beauty` is opt-in.
+- Of the forms of tessellation (§1.1), only the beauty form uses it. An n-gon gets §7
+  followed by §8. A quad gets one comparison with the same cost function, in the plane of the
+  stored normal (§5.4).
 - The triangulate operator threads beautify through its `ngon_method`
   parameter. `EAR_CLIP` runs §7 only; `BEAUTY` runs §7 followed by §8.
-- The quad-path BEAUTY policy (§6.3) runs an *inlined 3D* version of
+- The operator's quad BEAUTY policy (§6.3) runs an *inlined 3D* version of
   the same cost function on the single candidate swap — there's no
   iterative heap, no half-edge structure, just one direct comparison
   between the two possible diagonals.
 
-The quad-path inline check and the n-gon beautify pass implement the
+The quad checks and the n-gon beautify pass implement the
 same scoring rule. A parity implementation can share one cost
 function between them.
 
@@ -1430,12 +1551,13 @@ algorithmic core. The boundary:
 | Step | Render-time | Operator | Shared? |
 |---|---|---|---|
 | Triangle fast path                  | inline      | inline      | algorithm same; output target differs |
-| Quad-flip detection (fast)          | yes         | no          | render-time only — fast yes/no |
+| Quad-flip detection (fast)          | default and refreshing forms (§5.1) | no | render-time only — fast yes/no |
 | Quad five-policy enum               | no          | yes         | operator only |
-| Quad BEAUTY cost inline             | no          | yes         | operator only; uses shared cost rule (§8.2) |
+| Quad diagonals scored by cost       | beauty form, in the plane of the stored normal (§5.4) | `BEAUTY`, in the plane of a fresh normal (§8.6) | shared cost rule (§8.2); the operator adds its own guards (§6.3, §8.6) |
+| Quad ear clip                       | single-face form (§5.5) | no | render-time only; uses the shared kernel |
 | 3D → 2D projection                  | yes         | yes         | shared |
 | Ear-clip kernel                     | yes         | yes         | shared |
-| Beautify pass                       | `_beauty` entry point only | when `ngon_method = BEAUTY` | shared kernel |
+| Beautify pass                       | beauty form | when `ngon_method = BEAUTY` | shared kernel |
 | Output target (loop triples vs new faces) | loop triples into side table | new BMFaces in mesh | wrapper-specific |
 | Multi-res / loop-customdata copy    | n/a         | yes         | operator only |
 | Duplicate-tri detection             | n/a         | yes         | operator only |
@@ -1472,17 +1594,16 @@ operator — are each thin shells around this kernel.
 
 The quad-flip detection in §5/§6 lives *outside* the kernel; it's
 its own small specialised routine that the wrappers call directly
-for `n == 4`. The kernel handles only `n >= 5` (or, equivalently,
-handles `n >= 4` correctly via ear-clipping but is slower than the
-dedicated quad path — wrappers may dispatch by length to avoid the
-overhead).
+for `n == 4`. The kernel gets a quad only in the single-face form
+(§5.5). It cannot replace the dedicated quad path: it cuts a convex
+quad along 1–3, and the default form cuts it along 0–2.
 
 The triangle fast path (§4) is similarly outside the kernel.
 
 A reasonable structure is therefore a polygon-triangulation module
 exposing:
 
-- `quad_tessellate_render(...)` — §5
+- `quad_tessellate_render(form, ...)` — §5
 - `quad_triangulate_operator(method, ...)` — §6
 - `ngon_triangulate(beautify, ...)` — §7 + §8
 - `tri_passthrough(...)` — §4 (trivial; may be inlined at call sites)

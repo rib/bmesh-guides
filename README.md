@@ -110,7 +110,7 @@ duplicating the detail:
 - **[`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md)** — how
   BMesh turns an n-gon face into triangles. Covers the three-case dispatch
   (triangle / quad / n-gon), the projection into the face plane, the
-  quad-flip detection used by render-time tessellation, the five quad-method
+  forms of render-time tessellation and how each splits a quad, the five quad-method
   policies the destructive operator exposes, the ear-clipping kernel used
   for n-gons, and the diagonal-swap beautify pass. Shared between
   render-time tessellation and the destructive **triangulate** operator.
