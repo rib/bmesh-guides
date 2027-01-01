@@ -35,16 +35,15 @@ Solidify exposes a deliberately small surface:
 
 | Parameter | Type | Meaning |
 |---|---|---|
-| `geom` | mixed element set | The selection — the face region to solidify, passed unchanged to the reverse-faces and region-extrude sub-operators. Region extrude duplicates each named face with the faces' own edges and verts whether or not they are named ([`EXTRUDE.md`](EXTRUDE.md) §3.1). Solidify runs it with `use_keep_orig = true`, which skips the delete decision, so naming the edges and verts changes no element here, only the order of the copies ([`DUPLICATE.md`](DUPLICATE.md) §3). |
+| `geom` | mixed element set | The selection — the face region to solidify, passed unchanged to the reverse-faces and region-extrude sub-operators. Region extrude duplicates each named face with the faces' own edges and verts whether or not they are named ([`EXTRUDE.md`](EXTRUDE.md) §3.1). Solidify runs it with `use_keep_orig = true`, which skips the delete decision, so naming the edges and verts of the named faces changes only the order of the copies (§3.1). Any other edge or vert in `geom` is copied too (§7.6). |
 | `thickness` | float | The signed shell thickness. The duplicate surface is displaced this far along the smoothed per-vertex normal. Because the duplicate's normals point *opposite* the input faces' original facing direction (the phase-1 flip, see §6), a **positive** thickness pushes the duplicate to the side the input faces' backs were on; a negative thickness pushes it the way the input faces originally faced. See §5.4. |
 
-The output is a single mixed element buffer, `geom.out`, holding the **lifted
-duplicate region only** — the new duplicate-shell verts, edges, and faces. This is
-exactly the buffer the region-extrude sub-operator produced and forwarded
-(see [`EXTRUDE.md`](EXTRUDE.md) §12): it does **not** contain the side-wall
-faces, the walls' vertical edges, nor the kept original faces. A caller wanting
-the walls or the kept shell must locate them by
-walking topology, not by reading `geom.out`.
+The output is a single mixed element buffer, `geom.out`: the copied verts, then the
+copied edges, then the copied faces, each kind in the storage order of the copies. The
+copies of loose edges and isolated verts (§7.6) are in their place among the others. This
+is region extrude's own output ([`EXTRUDE.md`](EXTRUDE.md) §12), so it has no wall, no
+vertical edge, no wire to an isolated vert and no original. A caller finds those by walking
+the topology.
 
 There is intentionally **no** even-offset mode toggle, rim on/off or rim-only
 toggle, or per-vertex thickness-weight slot at this layer — those are
@@ -56,36 +55,39 @@ are therefore deliberately excluded.
 
 ## 2. The structural picture
 
-Take a selected region — say the single centre face of a 3×3 grid, or an
-isolated quad — and run solidify with a positive thickness. The result is a
-closed-ish double shell:
+Take a region, such as an isolated quad, and run solidify with a positive
+thickness. Seen edge-on, the quad becomes a closed slab:
 
 ```
-   before                       after (side-on)
+   before                       after
 
-   ┌──────────┐                 ┌──────────┐   kept shell (original),
-   │  region  │     -->         │          │   stays in place; its faces
-   │ (1 face) │                 └──────────┘   face the original way (↑)
-   └──────────┘                 ┌──────────┐   duplicate shell, pushed to
-                                │          │   the *opposite* side (↓) by
-                                └──────────┘   `thickness` (a positive value
-                                 \________/     here moves it downward)
-                                                side walls around the
-                                                region's open boundary
+          ↑                            ↑
+   a ─────────── b              a ─────────── b     kept shell, in place,
+                                │             │     facing as before (↑)
+                                │             │
+                                │             │     walls, joining each rim
+                                │             │     edge to its copy
+                                │             │
+                                a'─────────── b'    duplicate shell, `thickness`
+                                       ↓            below, facing away (↓)
 ```
+
+`a` and `b` each stand for one side of the quad, seen end-on. The lines `a`–`a'` and
+`b`–`b'` are the walls on those two sides. The other two walls lie in front of and
+behind the slab and fill the outline.
 
 Above, the original region's faces point upward; a positive thickness pushes
 the duplicate *downward*, to the side the original faces' backs were on. The
-two things present afterwards that are *surfaces*:
+result has these parts:
 
 - **Kept shell** — the original input faces. These stay at their original
   positions. (Their winding is flipped once by the phase-1 reverse and then
   flipped back by extrude's kept-original handling, so they end up at their
   *original* orientation — see §6.1.)
-- **Duplicate shell** — a fresh duplicate of the region, displaced along the
-  smoothed per-vertex normals by `thickness` (§5). This is `geom.out`. For a
-  positive thickness it lands on the side opposite the original facing
-  direction (§5.4).
+- **Duplicate shell** — a fresh duplicate of the region, displaced along the smoothed
+  per-vertex normals by `thickness` (§5). `geom.out` holds this shell and the copies of
+  any loose elements (§7.6). For a positive thickness the shell lands on the side
+  opposite the original facing direction (§5.4).
 - **Side walls** — one quad per region-boundary edge, stitched between the
   original boundary and the duplicate boundary, exactly as region extrude
   builds them ([`EXTRUDE.md`](EXTRUDE.md) §4). These ring the open rim of the
@@ -141,6 +143,36 @@ estimate and the thickness push operate on the *duplicate* region (the extrude
 output), not on the original input — the original stays put as the kept shell;
 only the duplicate moves.
 
+### 3.1 The order of the copies
+
+Region extrude gets `geom` as the caller gave it, after the flip, and copies it by
+[`DUPLICATE.md`](DUPLICATE.md) §3: the named verts, then the named edges, then the named
+faces, each kind in storage order whatever order the caller used. Each element first makes
+the copies it still lacks. The three common calls differ only in what is already copied when
+the faces come up:
+
+- **Faces alone.** The verts and edges are copied face by face. The flip keeps a face's
+  first corner and reverses its direction, so a face `a b c d` is copied as `a d c b`. Its
+  new verts are made as `a' d' c' b'` and its new edges as `a'd'`, `d'c'`, `c'b'`, `b'a'`.
+  What an earlier face made is skipped. These names give the order only. Each copied edge
+  stores its ends as its source does: if the source is stored `(a, b)`, the copy is
+  `(a', b')`, whichever way the face runs.
+- **Faces with their edges and verts.** All verts are copied in storage order, then all
+  edges in storage order, then the faces.
+- **Loose edges or isolated verts as well.** They are copied in their place among the named
+  verts and edges, so before anything that only a face brings in. An end of a loose edge
+  that has no copy yet is copied just before the edge, the edge's first vert before its
+  second.
+
+In all three, the copied faces are made in the storage order of the named faces. The copy
+of `a b c d` is `a' d' c' b'`, from its first corner `a'`. The original ends as `a b c d`
+again, because extrude flips it back.
+
+Each copy takes the next free slot of its kind, so in a mesh with free slots the storage
+order can differ from the order of making ([`../BMESH.md`](../BMESH.md) §3). Every copy is made
+before the first wall. Among the walls, the verticals and the wires to isolated verts, which
+one is in which slot is not fixed ([`EXTRUDE.md`](EXTRUDE.md) §14).
+
 ---
 
 ## 4. The smoothed region normal
@@ -164,13 +196,33 @@ and count, *per edge*, how many marked faces use it. After the pass:
   the region — it has two well-defined incident region faces.
 - An edge used by exactly **1** marked face is a **region-boundary** edge —
   the open rim. It has only one region face.
-- An edge used by **0** or by **3 or more** marked faces is **non-manifold with
-  respect to the region**. (Zero arises for a marked edge whose faces all fell
-  outside the count; three-or-more arises at a region T-junction.)
+- An edge used by **3 or more** marked faces is **non-manifold with respect to the
+  region**, as at a region T-junction.
 
-A vertex touching any region-non-manifold edge, or any vertex that is itself
-non-manifold in the full mesh, is flagged **region-non-manifold**. These verts
-get a fallback normal (§4.4) rather than the smoothed estimate.
+A marked edge has at least one marked face, so a count of zero does not occur.
+
+A vert of a marked face is **region-non-manifold** if it is on an edge of the last kind, or
+if it is non-manifold in the whole mesh as the extrude left it. Count every face there,
+walls included. The vert is non-manifold if any of these holds:
+
+- it is on an edge that has no face;
+- it is on an edge that has more than two faces;
+- it is on more than two edges that have exactly one face;
+- its faces form more than one fan. A fan is the set of faces reached from one another by
+  crossing shared edges at the vert.
+
+A region-non-manifold vert gets a fallback normal (§4.4) instead of the smoothed estimate.
+
+After this extrude the first and third conditions never decide alone. Every edge at the
+copy of a region vert has a face, and more than two edges with one face need more than two
+walls on the vertical.
+
+The fan test decides where two closed shells share one vert: each edge there has two faces,
+but each shell is a fan of its own. It also decides where a closed shell shares a vert with
+the rim of an open patch, and where a loose edge is named at a vert that is not on the
+region's rim (§7.6). The face count decides where the vertical has more than two walls. Two
+open patches that share only a vert put four walls on it, and a patch with a loose edge at a
+rim vert puts three.
 
 ### 4.2 Accumulate per-edge angle-weighted normals
 
@@ -191,7 +243,7 @@ both of its endpoints' accumulators:
   coplanar-edge endpoints**. This per-vertex flag is load-bearing: it is the
   single discriminator that later gates fallback-2 (§4.3, §4.4). Every vertex
   starts *un-flagged*; the flag is *set* on the two endpoints of every
-  exactly-coplanar interior edge, and once set it is never cleared. (This is
+  exactly-coplanar interior edge, and no later step of the call clears it. (This is
   the exact inverse of a "did this vertex receive a contribution?" tally —
   do not conflate the two; see the note in §4.4.)
 
@@ -210,6 +262,27 @@ both of its endpoints' accumulators:
 
 Each endpoint vertex accumulates the sum of its incident region edges' edge
 normals.
+
+**The flag is visible after the call.** BMesh stores it in the verts' general-purpose tag,
+with the opposite sense: a *clear* tag means a coplanar-edge endpoint. It tags every vert of
+the mesh first, in the region or not, then clears both ends of each region edge that has
+exactly two marked faces with `theta` equal to zero. It does not restore the caller's tags.
+The edge test does not look at §4.1's vert flag, so a region-non-manifold vert can be cleared
+too. After the call:
+
+- every original vert is tagged, and so is every vert outside the region;
+- a copy is clear if it is on a copied edge with exactly two copied faces whose stored
+  normals are equal, and tagged otherwise. So the copy of an isolated vert is tagged, and so
+  is the copy of a loose edge's end that is clear of the region;
+- with no face in `geom`, even with `geom` empty, every vert is tagged.
+
+For a flat 2×2 block of quads, the copies of the centre vert and of the four side midpoints
+are clear and those of the four corners are tagged. A cube, or two quads folded along their
+shared edge, leaves every vert tagged.
+
+Solidify does not write the tags of edges and faces. They are as region extrude leaves them:
+a copy takes its source's tag, a wall takes that of its source face, or is clear if it has
+none, and verticals and wires are clear ([`EXTRUDE.md`](EXTRUDE.md) §3.4, §4.3, §4.4).
 
 ### 4.3 Normalise
 
@@ -297,12 +370,14 @@ Two distinct fallbacks exist and must not be confused:
        extrude then copies `−n_i` onto each duplicate wing. Before building
        any wall, extrude flips the kept wings back to `+n_i`
        ([`EXTRUDE.md`](EXTRUDE.md) §3, §6.1).
-     - Each wall copies its stored normal from the kept wing across its
-       base (rim) edge as it is built, so it carries `+n_i`
-       ([`EXTRUDE.md`](EXTRUDE.md) §4.3, §4.7). Wall and kept wing agree;
-       the duplicate wing carries the opposite normal.
+     - A wall on a rim edge whose only face is the kept wing copies that wing's
+       stored normal as it is built, so it carries `+n_i`
+       ([`EXTRUDE.md`](EXTRUDE.md) §4.7). Wall and kept wing agree; the
+       duplicate wing carries the opposite normal. If the edge has other faces,
+       [`EXTRUDE.md`](EXTRUDE.md) §4.3 says which one is the source. A wall with
+       no source face has a zero normal (§7.6).
 
-     So for every rim edge at the non-manifold vertex there is a (duplicate
+     So for every such rim edge at the non-manifold vertex there is a (duplicate
      wing, wall) pair whose stored normals are exactly opposite. This is the
      real cancelling structure — *not* "two coplanar wings cancel each other"
      (they do not: two coplanar region faces meeting at a shared spine carry
@@ -311,16 +386,16 @@ Two distinct fallbacks exist and must not be confused:
      meaningful geometric normal of their own — only the inherited stored one).
 
    - **The normalised sum can be zero, and then the vertex does not move.**
-     For a spine vertex, every (duplicate wing, paired wall) pair carries
-     exactly-opposite stored normals (`−n_i` and `+n_i`) under *equal*
-     corner-angle weights — and at a spine vertex those weights are **all
-     `π/2`** (§7.4 explains why: the spine edge and the degenerate wall base
-     edge each force a right-angle corner). So the *exact* sum cancels to the
-     zero vector at the spine. The fallback normal is then (mathematically)
-     zero, and the thickness pass (§5.3) displaces the vertex along a zero
-     direction: it stays put, **coincident with the kept shell, receiving no
-     offset at all**. This is not a special-cased guard; it is the ordinary
-     consequence of multiplying `thickness` by a zero normal.
+     At the spine verts of the two T-junction fixtures of §7.4, every (duplicate wing,
+     paired wall) pair carries exactly opposite stored normals (`−n_i` and `+n_i`) under
+     equal weights of `π/2`. Each wall has a zero-length vertical there, which always
+     gives `π/2`. Each wing meets the spine at a right angle, which is a property of the
+     fixtures. Measure the wing's angle; do not assume it. So the exact sum is zero on
+     these fixtures. The fallback normal is then (mathematically) zero, and the
+     thickness pass (§5.3) displaces the vertex along a zero direction: it stays put,
+     **coincident with the kept shell, receiving no offset at all**. This is not a
+     special-cased guard; it is the ordinary consequence of multiplying `thickness` by a
+     zero normal.
 
      The subtle part — and the thing the earlier description got wrong — is
      that **an asymmetric fan does *not* offset because of unequal weights.**
@@ -428,10 +503,10 @@ along its normal so the offset face still lands a perpendicular `thickness`
 out. When `|dot(n_v, n_f)| < 1e-8` (the smoothed normal is nearly
 *tangent* to the face plane) the term is `1` instead. The inset depth pass has the
 same guard ([`INSET.md`](INSET.md) §8.2.3), and the broader shell-factor
-construction is [`INSET.md`](INSET.md) §8.2. Note that this guard catches the *tangent*
-(near-zero `dot`) degeneracy; it does not impose a finite upper bound between
-that threshold and parallel, so a steeply (but not tangentially) bent corner
-still produces a large term.
+construction is [`INSET.md`](INSET.md) §8.2. The comparison is strict, so the term is
+largest at `|dot(n_v, n_f)| = 1e-8`, where it is `1e8`. From there it falls to `1` as the
+two normals become parallel. This is a bound on the term only. The offset has no clamp of
+its own, so a steeply bent corner can move by many times `thickness`.
 
 ### 5.2 Solid-angle weighting across the vertex's faces
 
@@ -498,6 +573,11 @@ Finally, for each region vertex:
 ```
 v.position += v.smoothed_normal * vertex_offset_distance(v, thickness)
 ```
+
+Compute the offset distance of every vertex before moving any. Otherwise the corner
+angles of §5.2 at one vertex are measured against neighbours that have moved already, and
+the result depends on the storage order. A flat region or a cube does not show this; a
+leaning pyramid does.
 
 Only the duplicate verts carry a non-zero offset distance — they are the marked
 region after phase 3 — so the kept shell and the wall verts that came from the
@@ -691,8 +771,8 @@ therefore holds **three duplicate wings** and **three walls**:
 | wall on `{0,6}` | `+x` | kept wing 2 ⇒ `+n2` |
 
 Every corner at the spine is a right angle — the duplicate wings because the
-spine is perpendicular to their reaches, the walls because their base edge is
-degenerate (the degenerate-edge rule below) — so all six contributions take
+spine is perpendicular to their duplicate rim edges, the walls because their vertical edge
+`0`–`0'` has no length (the degenerate-edge rule below) — so all six contributions take
 the same corner-angle weight `w = π/2`. The accumulated normal is
 
 ```
@@ -740,24 +820,19 @@ edges is **zero-length**:
   `acos(0) = π/2` — a fixed right angle, independent of the other edge's
   direction.
 
-At the duplicate spine vertex this fires for **every** incident face, which
-is why all the corner weights there are `π/2`:
+At the duplicate spine vertex `0'` the rule applies to the walls only. The duplicate
+wings have right angles there for another reason:
 
-- A **wall**'s base (rim) edge runs between the kept spine vertex and the
-  duplicate spine vertex. At offset-computation time the duplicate has not
-  moved yet, so those two endpoints are **coincident** — the base edge is
-  zero-length. That base edge is one of the wall's two corner edges at the
-  duplicate spine vertex, so the wall's corner angle there is `π/2` by the
-  rule above. (The wall's *other* corner edge — the freshly-built vertical
-  to the duplicate rim vertex — is non-degenerate, but it does not matter:
-  one zero edge already pins the angle to `π/2`.)
-- A **duplicate wing**'s two corner edges at the spine vertex are the
-  (non-degenerate) duplicate **spine edge** and a (non-degenerate) **reach
-  edge** to a duplicate rim vertex. For the canonical T-junction fixtures
-  these two are perpendicular — the reach edges lie in the plane normal to
-  the spine — so the wing corner is `π/2` as well. (This second `π/2` is a
-  property of the *fixture* geometry, not of the operator; what the operator
-  guarantees universally is only the wall's degenerate-base `π/2`.)
+- A wall's two corner edges at `0'` are its vertical edge and its duplicate rim edge. On the
+  wall built from `{0,2}` these are `0`–`0'` and `0'`–`2'`. The duplicate has not moved yet,
+  so `0` and `0'` are coincident and the vertical has no length. The rule gives `π/2`,
+  whatever the direction of `0'`–`2'`, which does have a length. The wall's base edge
+  `0`–`2` is not at this corner. It belongs to the kept wing, and the wall takes its stored
+  normal from there.
+- A duplicate wing's two corner edges at `0'` are the duplicate spine edge and the
+  duplicate rim edge, for wing 0 `0'`–`1'` and `0'`–`2'`. Both have a length. In the two
+  T-junction fixtures they are perpendicular, so the corner measures `π/2`. That comes from
+  the fixtures, not from the operator.
 
 So at the spine the weights are uniformly `π/2`, the (duplicate wing, wall)
 stored-normal pairs are exactly opposite, and the *exact* weighted sum is
@@ -814,12 +889,12 @@ kept wing after extrude's flip, [`EXTRUDE.md`](EXTRUDE.md) §4.7 ⇒ `+n_i`):
 
 | Face | Stored normal | Corner angle |
 |---|---|---|
-| dup wing 0 | `−n0 = (0,0,−1)` | `π/2` (spine ⟂ reach) |
+| dup wing 0 | `−n0 = (0,0,−1)` | `π/2` (spine ⟂ rim edge) |
 | dup wing 1 | `−n1 = (−0.5547,0,−0.8321)` | `π/2` |
 | dup wing 2 | `−n2 = (−0.9487,0,0.3162)` | `π/2` |
-| wall on `{0,2}` | `+n0 = (0,0,1)` | `π/2` (degenerate base edge) |
-| wall on `{0,4}` | `+n1 = (0.5547,0,0.8321)` | `π/2` (degenerate base edge) |
-| wall on `{0,6}` | `+n2 = (0.9487,0,−0.3162)` | `π/2` (degenerate base edge) |
+| wall on `{0,2}` | `+n0 = (0,0,1)` | `π/2` (vertical `0`–`0'` has no length) |
+| wall on `{0,4}` | `+n1 = (0.5547,0,0.8321)` | `π/2` (vertical `0`–`0'` has no length) |
+| wall on `{0,6}` | `+n2 = (0.9487,0,−0.3162)` | `π/2` (vertical `0`–`0'` has no length) |
 
 The exact sum is `(π/2)·[(−n0+n0) + (−n1+n1) + (−n2+n2)] = 0`. In `f32`,
 accumulated in the disk-walk order (duplicate wing 0, the wall on `{0,2}`,
@@ -855,7 +930,7 @@ implementation must reproduce the *accumulation* — over the post-extrude
 incident faces, **using each face's stored normal** (duplicate wings carry
 `−n_i`; walls carry `+n_i`, copied from the kept wing after extrude's flip,
 [`EXTRUDE.md`](EXTRUDE.md) §4.7), angle-weighted by the
-position-measured corner angle (with the degenerate-base `π/2` rule), summed
+position-measured corner angle (with the zero-length-vertical `π/2` rule), summed
 in single precision — and let the offset fall out of the normalise, including
 the bit-exact-zero degenerate case. Hard-coding either "no offset" or "always
 offset along the freshly-recomputed input-vertex normal" will diverge: the
@@ -877,6 +952,41 @@ distinction is observable only on a self-coincident anti-parallel configuration;
 on every buildable region the flat patch is always coplanar-flagged, so the
 fallback fires exactly where a naive "any zero estimate ⇒ fallback" would.
 
+### 7.6 Loose edges and isolated verts in `geom`
+
+`geom` can name edges and verts that are on no named face. Region extrude copies them as it
+always does: a loose edge gets a copy, a wall and two verticals
+([`EXTRUDE.md`](EXTRUDE.md) §8.3), and an isolated vert gets a copy and a wire to it
+([`EXTRUDE.md`](EXTRUDE.md) §3.5). Only corners of copied faces are displaced (§5.3). A copy
+that is on no copied face stays exactly on its original, so the wall on a loose edge clear of
+the region has no area and the wire of an isolated vert has no length.
+
+Where a named loose edge ends at a vert of the region, both share one copy. The copy moves
+with the region, and the wall on the loose edge moves with it at that end. The copy is always
+region-non-manifold (§4.1), so it moves along the normal of §4.4 fallback 1. The wall on a
+loose edge has no source face, so its stored normal is zero while that normal is summed
+([`EXTRUDE.md`](EXTRUDE.md) §4.7) and it contributes nothing. The wall on a named edge that
+borders unnamed faces has a source face, and its stored normal counts. Two cases follow for a
+loose edge:
+
+- **On the rim of a flat region whose rim edges there border no unnamed face.** Let `n` be
+  the region's normal before the call and `θ` the sum of the region's corner angles at the
+  vert. The duplicate faces contribute `−n·θ` and the two rim walls `+n·π/2` each, so the
+  sum is `(π − θ)·n`. Below 180° it points along `+n`. On a lone unit quad facing `+z` with
+  a loose edge at one corner and `thickness = 0.5`, that corner's copy moves to `z = +0.5`
+  and the other three to `z = −0.5`. On a straight rim `θ` is `π` and the exact sum is zero.
+  The copy's direction is then single-precision residue, as in §7.4, and is not worth
+  comparing.
+- **At a vert that is not on the rim, in an open or a closed region.** There are no rim
+  walls at the vert. The normal is the corner-angle-weighted sum over the duplicate faces,
+  in place of the edge-weighted estimate of §4.2.
+
+### 7.7 No face in `geom`
+
+With no named face, phase 1 flips nothing, no copy is marked and no vert moves. Loose
+edges and isolated verts are still extruded, and `geom.out` holds their copies. An empty
+`geom` leaves the elements as they were. Both calls tag every vert of the mesh (§4.2).
+
 ---
 
 ## 8. Features outside the BMOP surface (deliberately excluded)
@@ -885,7 +995,7 @@ The solidify **BMOP** — the mesh-kernel operator this document specifies — h
 exactly the two input slots `geom` and `thickness` and the one output slot
 `geom.out` (§1). It applies the four phases of §3 *unconditionally*: it always
 flips, always extrudes the whole region, always builds the full wall ring
-around the open boundary, and always offsets every duplicate vertex by the
+around the open boundary, and always offsets every corner of a copied face by the
 single scalar `thickness` scaled by the §5 per-vertex shell factor. There is
 no slot — and no internal branch — for any of the parameter axes below.
 
@@ -956,7 +1066,9 @@ sub-operator it delegates to ([`EXTRUDE.md`](EXTRUDE.md) §13):
 - Phase 2 (extrude): the region-extrude cost — O(region faces + boundary
   edges), dominated by the duplicate sub-operator's hash maps.
 - Phase 3 (normals): two passes over the marked region's faces and edges plus
-  one over its verts — O(region faces + region edges + region verts).
+  one over its verts — O(region faces + region edges + region verts). BMesh finds the
+  region by visiting the whole mesh, and the tags of §4.2 need a write to every vert, so
+  the call is O(mesh verts) at least.
 - Phase 4 (thickness): one pass over the region verts' incident marked faces —
   O(Σ region-vertex degree).
 
@@ -976,8 +1088,12 @@ vertex positions. The smoothed-normal estimate (§4) and the angle-weighted shel
 (§5) both accumulate in a fixed but finite-precision order, so positions are compared
 within a small epsilon, not bit-exactly.
 
-The order of `geom.out` is part of the contract: it is region extrude's
-([`EXTRUDE.md`](EXTRUDE.md) §14).
+The storage order of the copies (§3.1), the first corner of each copied face and the order
+of `geom.out` (§1) are part of the contract. Which wall is in which slot, and the places of
+the verticals and of the wires to isolated verts, are not ([`EXTRUDE.md`](EXTRUDE.md) §14).
+
+The general-purpose tags after the call are part of the contract too, for every vert of
+the mesh and not only the region (§4.2).
 
 The topology must match exactly: original kept shell, duplicated shell, one
 wall per boundary edge, walls sharing vertical edges around each boundary vert.
@@ -1017,6 +1133,11 @@ Strong A/B cases to cover (and the fixtures from
   landing positions are single-precision artefacts of the reference, so an A/B
   pin against BMesh's exact positions requires matching its `f32` accumulation
   order; see §7.4.
+- **Two closed shells that share a vert**, with unequal corner angles — the fan test of
+  §4.1. Fallback 1 and the smoothed estimate give the shared copy different normals.
+- **A loose edge and an isolated vert named as well** — clear of the region, at a corner of a
+  lone quad, and at a corner of a closed shell (§7.6).
+- **No face named** — `geom` empty, and with only loose elements (§7.7).
 - **Negative thickness** (any of the above with `thickness < 0`) — pins the
   §5.4 sign convention against a regression that drops the phase-1 flip.
 
