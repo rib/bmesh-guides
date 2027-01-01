@@ -14,7 +14,7 @@ them is exactly what makes this operator tractable:
 - **The hull *geometry*** — "given these points, which subset is extremal, and
   how do the extremal points connect into outward-wound faces?" — is a pure
   computational-geometry question with no mesh involved. It is specified
-  entirely by the [Convex hull (3D) prerequisite](https://github.com/kurn-app/bmesh-parity/blob/main/prerequisites/convex_hull.md),
+  entirely by the Convex hull (3D) prerequisite,
   which this document does **not** re-derive. The prerequisite hands back a
   neutral, index-based `HullTopology`: a set of on-hull input-vertex indices
   plus a set of outward-wound n-gon faces over those indices. **The operator
@@ -272,7 +272,7 @@ Two further things follow from triangulating at this stage:
   "Testing modes").
 
 > Note on the loopmesh hull-math back-end: the in-tree quickhull
-> ([prerequisite](https://github.com/kurn-app/bmesh-parity/blob/main/prerequisites/convex_hull.md)) already
+> (the hull-math prerequisite) already
 > merges coplanar facets into single n-gons before returning. The operator can
 > therefore *either* fan each n-gon into triangles to mirror BMesh's
 > triangulated output, *or* build the n-gon facet directly as a single face.
@@ -959,7 +959,7 @@ So the canonical, whole-mesh isomorphism check that pins most operators
 ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)) does **not** apply directly to
 this operator's default output. There are three comparison strategies, in
 increasing order of what they need (these mirror the prerequisite's "Testing
-modes" — see [`../../bmesh-parity/prerequisites/convex_hull.md`](https://github.com/kurn-app/bmesh-parity/blob/main/prerequisites/convex_hull.md)):
+modes" — see `../../bmesh-parity/prerequisites/convex_hull.md`):
 
 1. **Injected isomorphism (strict, operator-logic) — landed; this is the gate.**
    If the same hull-math back-end feeds *both* sides — i.e. both the BMesh and
@@ -1055,7 +1055,7 @@ operator:
 
 | Layer | Statement | Truth | Where it is pinned |
 |---|---|---|---|
-| Hull math (prerequisite) | "The extremal subset of a collinear cloud is its two extreme endpoints." | **True — and stays true.** The collinear fix does not touch it. | Strategy 3, at the [prerequisite](https://github.com/kurn-app/bmesh-parity/blob/main/prerequisites/convex_hull.md) level. |
+| Hull math (prerequisite) | "The extremal subset of a collinear cloud is its two extreme endpoints." | **True — and stays true.** The collinear fix does not touch it. | Strategy 3, at the prerequisite level. |
 | Operator (this doc) | "Those two endpoints are therefore reported in `geom.out`." | **False.** On-hull is raised only on the corners of a *materialised* triangle, and a collinear cloud materialises none (§3.1, §4.1, §4.3, §8). | Strategy 1's `convex_hull_ab_collinear_cloud_slot_classification`. |
 
 The second does **not** follow from the first, and the whole of §4.3 is the

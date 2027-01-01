@@ -86,7 +86,7 @@ implementation still tests `vmesh_method == ADJ`; what it no longer needs is the
 about the fill, not the parameter.
 
 It is the DAG stage after the fills in
-[`../../bmesh-parity/prerequisites/bevel_vmesh.md`](https://github.com/kurn-app/bmesh-parity/blob/main/prerequisites/bevel_vmesh.md).
+`../../bmesh-parity/prerequisites/bevel_vmesh.md`.
 What this section pins to implementable depth: the reflex/non-reflex
 classification (§8.9.1), the outer miter boundvert additions and neighbour-plane
 repositioning (§8.9.2), the inner miter arc-start construction and `spread`

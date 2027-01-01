@@ -417,7 +417,7 @@ ordinary band unless the geometry under discussion actually sits near one of the
 <a id="edge-span-normal-worked-station"></a>
 
 **Worked station (oracle-pinned).** On
-[`Fixture::single_face_reflex_junction()`](../../../bmesh-compat-tests/src/fixtures.rs)
+`Fixture::single_face_reflex_junction()`
 the apex `v = (0, 0, 1)` carries three beveled spokes and two convex, planar,
 **tilted** sectors. Take the `+x` one: its first flank runs to `(0, 1.4, 0)` and its
 second to `(1, 1, 0)`, its face is the triangle they close with `v`, and its direction
@@ -453,7 +453,7 @@ fixture at `segments = 3` with an inner `ARC` miter it reaches a profile vertex 
 spelling pushes it across.
 
 The pin is
-[`bevel_edge_junction_planar_case1_sector_normal_is_the_normalised_edge_span_oracle`](../../../bmesh-compat-tests/tests/op_bevel.rs),
+`bevel_edge_junction_planar_case1_sector_normal_is_the_normalised_edge_span_oracle`,
 which evaluates this block's construction in `f32` from the fixture's own coordinates
 at both sectors over forty offsets and requires the result to be the boundvert BMesh
 placed **bit-for-bit** — not on the canonical grid, which as noted cannot see it — with
@@ -849,7 +849,7 @@ reproducing either, name which contrast is being counted.)
 <a id="two-line-solve-worked-station"></a>
 
 **Worked station (oracle-pinned).** On
-[`Fixture::reflex_corner_face_fan(0.08)`](../../../bmesh-compat-tests/src/fixtures.rs)
+`Fixture::reflex_corner_face_fan(0.08)`
 the reflex sector's direction angle is `atan(0.08/2) = 2.29061°` — just outside the
 band, so the planar case-1 solve is what runs — and its flanking edges are `C` at
 length `√4.0064` (bearing `−2.29061°`, taken *into* `v`) and `A` at length `2`
@@ -887,7 +887,7 @@ directions before building the offset lines moves the meet by the same single
 quantum, with the solve untouched.
 
 The pin is
-[`bevel_edge_junction_planar_case1_solve_arithmetic_mirrors_the_oracle_last_bit_oracle`](../../../bmesh-compat-tests/tests/op_bevel.rs),
+`bevel_edge_junction_planar_case1_solve_arithmetic_mirrors_the_oracle_last_bit_oracle`,
 which evaluates this block's arithmetic in `f32` from the fixture's own coordinates
 at eighteen stations and requires the result to be the boundvert BMesh placed, with
 **all five** contrast spellings' answers **absent** wherever they differ. It carries
@@ -1263,7 +1263,7 @@ only the pairing: one sector doubles back, the other runs straight through.
   simplification and it is wrong. When the two edges differ in length the raw sum
   leans toward the longer one, and that lean survives into the perpendicular and
   therefore into the boundvert. **Oracle pin:** on
-  [`Fixture::near_collinear_terminal_strip()`](../../../bmesh-compat-tests/src/fixtures.rs)
+  `Fixture::near_collinear_terminal_strip()`
   — flanking-edge lengths `2` and `3.00042`, bearings `≈ 0.955°` apart — at
   `offset = 0.5`, the raw sum puts the boundvert `0.00500` off the axis while the
   unit-vector sum puts it `0.00417`: an `83`-quanta divergence on the canonical
@@ -1444,7 +1444,7 @@ only the pairing: one sector doubles back, the other runs straight through.
 
   **Oracle pin (zero-area sector — the push collapses onto `v`).** Take the
   degenerate strip
-  [`Fixture::shared_edge_with_two_collinear_ears()`](../../../bmesh-compat-tests/src/fixtures.rs)
+  `Fixture::shared_edge_with_two_collinear_ears()`
   — four collinear vertices `(0,0,0)`, `(2,0,0)`, `(−1,0,0)`, `(3,0,0)` closed by
   two **zero-area** triangles sharing `{0,1}` — and bevel `{0,1}` at
   `offset = 0.1`. Each endpoint of `{0,1}` is a terminal whose two sides split
@@ -1527,7 +1527,7 @@ only the pairing: one sector doubles back, the other runs straight through.
   *geometry* fixed and reversing the mesh's **winding**, which reverses the disk
   walk and so exchanges first and second within every sector while moving no
   vertex. The fixture is
-  [`Fixture::sliver_sector_fan(reversed_winding)`](../../../bmesh-compat-tests/src/fixtures.rs):
+  `Fixture::sliver_sector_fan(reversed_winding)`:
   a flat closed fan about `v = (0,0,0)` whose spokes run to `A = (−2, 0, 0)`
   (length `2`), `B = (−3, 0.05, 0)` (length `3.00042`, only `≈ 0.955°` from `A`),
   `C = (1, 0, 0)` and the unbeveled leg `D = (0, −1, 0)`. Bevel `{v,A}`, `{v,B}`

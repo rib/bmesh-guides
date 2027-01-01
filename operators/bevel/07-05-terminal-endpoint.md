@@ -271,7 +271,7 @@ legs, or both on `E`'s offset line, matches the reference on exactly one of the
 two.
 
 Both halves are pinned by measurement on
-[`Fixture::shallow_terminal_quad_pair_both_legs(8.0)`](../../../bmesh-compat-tests/src/fixtures.rs)
+`Fixture::shallow_terminal_quad_pair_both_legs(8.0)`
 at `offset = 0.1`, whose terminal vertex `(0, 1, 0)` has *both* legs shallow and
 tilted out of plane in opposite senses, so both sectors reach regime 2:
 
@@ -435,10 +435,10 @@ measurement, on two arms of the same fixture family at `8°` / `offset = 0.1`:
 
 - the **station** — the sector-face normal puts the strip vert at `y = 1.52023`,
   where the edge-cross normal would put it at `y = 1.71876` — is asserted on
-  [`Fixture::shallow_terminal_quad_pair_both_legs`](../../../bmesh-compat-tests/src/fixtures.rs),
+  `Fixture::shallow_terminal_quad_pair_both_legs`,
   in the *running* arm
   `bevel_edge_shallow_terminal_skew_meet_takes_the_first_line_oracle`. (The
-  single-leg [`Fixture::shallow_terminal_quad_pair`](../../../bmesh-compat-tests/src/fixtures.rs)
+  single-leg `Fixture::shallow_terminal_quad_pair`
   carries the same station assertion, but inside the `#[ignore]`d cross-backend
   arm, so it is not what keeps the number honest day to day.)
 - the **skew resolution** — one vert on its leg, the other exactly `offset` off
@@ -558,7 +558,7 @@ A/B. On a **non-planar** terminal the local edge-cross normal tilts away from th
 face plane and the legs arrive obliquely, so the meet sits where the beveled
 strip actually has to land to stay flush with the leg — measurably off the §7.3
 slide point (~0.1 mesh unit at `offset ≈ 0.3` on the valence-3 irregular corner
-of [`Fixture::irregular_apex_junction`](../../../bmesh-compat-tests/src/fixtures.rs)).
+of `Fixture::irregular_apex_junction`).
 
 ## 7.5.2 The zero-offset span clamp
 

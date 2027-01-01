@@ -554,7 +554,7 @@ no-op.
 ### 5.1 Concave quad → one diagonal
 
 The smallest non-trivial case. A quad with one reflex corner (the "shark-fin"
-shape, [`bmesh-compat-tests` `concave_quad`](../../bmesh-compat-tests/src/fixtures.rs)).
+shape, `bmesh-compat-tests` `concave_quad`).
 The fixture winds `0 → 1 → 2 → 3` with `v0 = (0, 0)`, `v2 = (2, 0)` on the
 baseline and **both** `v1 = (1, 0.5)` and `v3 = (1, 1)` lifted *above* that
 `v0`-`v2` line — `v3` the outer spike, `v1` denting inward just below it. Because
@@ -587,7 +587,7 @@ uses the `1-3` diagonal:
 
 ### 5.2 Convex quad → no-op
 
-A plain convex quad ([`bmesh-compat-tests` `quad`](../../bmesh-compat-tests/src/fixtures.rs))
+A plain convex quad (`bmesh-compat-tests` `quad`)
 has all four corners convex, so the concavity test (§3.1) returns false and the
 face is never triangulated.
 
@@ -597,7 +597,7 @@ face is never triangulated.
 ### 5.3 Concave pentagon → the necessary cut survives
 
 A concave pentagon with one reflex corner
-([`bmesh-compat-tests` `concave_pentagon`](../../bmesh-compat-tests/src/fixtures.rs),
+(`bmesh-compat-tests` `concave_pentagon`,
 reflex at index 2). The fixture winds `0 → 1 → 2 → 3 → 4` with `v0 = (0, 0)`,
 `v1 = (2, 0)`, `v2 = (1, 1)`, `v3 = (2, 2)`, `v4 = (0, 2)`. The notch is the
 central vertex `v2`, pulled *inward* from the right-hand edge so it sits between

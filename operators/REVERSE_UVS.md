@@ -11,7 +11,7 @@ layer is touched. The face's loops keep their vertices, their edges, their
 each loop is overwritten with the value that sat at the **mirror-image** corner.
 
 It is the smallest of the "permute a face's loop customdata" operators — the UV
-sibling of [`reverse_colors`](https://github.com/kurn-app/bmesh-parity/blob/main/BMESH_PARITY.md) (same algorithm
+sibling of `reverse_colors` (same algorithm
 on a colour layer) and the reflection-counterpart of `rotate_uvs` (which cycles
 the values by one corner rather than reversing them). Unlike
 [`reverse_faces`](REVERSE_FACES.md), which reverses a face's *loop cycle*

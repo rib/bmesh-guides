@@ -1383,7 +1383,7 @@ caller passes into an operator's input slots (subdivide's `quad_corner_type`
 selector `INNERVERT / PATH / FAN / STRAIGHT_CUT`, its `smooth_falloff` curve
 family, and so on). These are part of an operator's public parameter surface,
 not of the element API, so they are anchored in the operator's own guide under
-[`operators/`](operators/) — e.g.
+`operators/` — e.g.
 [`operators/SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) §5 for
 `quad_corner_type` (including its integer ordering, which a port must match
 because the slot is an `int`) and §9.1.3 for `smooth_falloff`. Do not look for

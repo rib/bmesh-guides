@@ -32,10 +32,10 @@ surrounding mesh.
 
 The single most important classification fact — the one that resolves a standing
 open item in
-[`../../bmesh-parity/FOLLOWUPS.md`](https://github.com/kurn-app/bmesh-parity/blob/main/FOLLOWUPS.md) under "Fill
+`../../bmesh-parity/FOLLOWUPS.md` under "Fill
 family ↔ CDT" — is that **holes-fill is not a triangulation operator and does not
 consume the
-[Constrained Delaunay triangulation prerequisite](https://github.com/kurn-app/bmesh-parity/blob/main/prerequisites/constrained_delaunay.md).**
+Constrained Delaunay triangulation prerequisite.**
 It caps each discovered hole with *one* face whose perimeter is the hole's own
 boundary cycle; there is no interior diagonal, no sweep, and no circumcircle
 test. Its fill engine is a **boundary-edge minimal-cycle search** — the shared
@@ -79,7 +79,7 @@ circumcircle or Delaunay question of any kind. The fill engine is a graph search
 over the tagged boundary edges (§4), not a geometric triangulator.
 
 **Consequence for the CDT prerequisite.** The
-[FOLLOWUPS "Fill family ↔ CDT"](https://github.com/kurn-app/bmesh-parity/blob/main/FOLLOWUPS.md) breakdown listed
+FOLLOWUPS "Fill family ↔ CDT" breakdown listed
 holes-fill among the "likely CDT consumers." That guess resolves to **no:
 holes-fill does not consume the `CdtProvider`.** It belongs with
 [`edgeloop_fill`](EDGELOOP_FILL.md) on the *non-triangulating* side of the fill

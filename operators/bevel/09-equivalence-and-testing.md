@@ -475,7 +475,7 @@ Strong A/B cases for the foundational case (building on
   cube's `8 V / 12 E / 6 F` → `10 V / 15 E / 7 F` — is the structural backstop;
   the canonical-form equality against the `bms_bevel` oracle (run with `affect =
   EDGES`) is the real check. The driver fixture is the existing
-  [cube](../../../bmesh-compat-tests/src/fixtures.rs); no new fixture is needed, and
+  `Fixture::cube`; no new fixture is needed, and
   the only operator-parameter change versus the foundational vertex scaffold is
   `affect = EDGES` with the `geom` buffer carrying the **edge** `{0,1}` rather
   than a vertex. A second scaffold re-runs the same pin on a differently-oriented

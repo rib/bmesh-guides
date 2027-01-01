@@ -592,6 +592,6 @@ them:
 > `B_1` / `B_3` pair on the split sector's own face and on the patch face — is
 > **not** measured here and **not** pinned by any A/B arm. It is filed as a named
 > residual, `bevel:seg1-miter-loop-interp`, in
-> [`../../bmesh-parity/FOLLOWUPS.md`](https://github.com/kurn-app/bmesh-parity/blob/main/FOLLOWUPS.md) with the
+> `../../bmesh-parity/FOLLOWUPS.md` with the
 > reproducer parameters. Treat the donor rules above as complete for the per-face
 > block and silent on the per-loop blend.

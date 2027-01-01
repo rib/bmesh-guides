@@ -309,7 +309,7 @@ by *how the vertex was placed*, not by *which structure it belongs to*; §4.4.1
 
 ## 7.4 Worked count delta: one cube edge
 
-Take the [cube fixture](../../../bmesh-compat-tests/src/fixtures.rs) (8 V / 12 E /
+Take `Fixture::cube` (8 V / 12 E /
 6 F) and bevel a single edge, say `E = {0, 1}` — incident to the front face
 `[0,1,2,3]` (`fL`) and the bottom face `[0,4,5,1]` (`fR`). Both endpoints are
 valence-3 (`a = 0` carries `{0,1}`, `{0,3}`, `{0,4}`; `b = 1` carries `{0,1}`,

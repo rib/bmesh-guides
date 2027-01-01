@@ -48,10 +48,10 @@ Follow 5 → 0 → 1 → 2 → 3 → 4 → 5.*
 
 The single most important fact about this operator — the one that resolves a
 standing open question in
-[`../../bmesh-parity/FOLLOWUPS.md`](https://github.com/kurn-app/bmesh-parity/blob/main/FOLLOWUPS.md) under
+`../../bmesh-parity/FOLLOWUPS.md` under
 "Fill family ↔ CDT" — is that **edgeloop-fill is not a triangulation operator
 and therefore does not consume the
-[Constrained Delaunay triangulation prerequisite](https://github.com/kurn-app/bmesh-parity/blob/main/prerequisites/constrained_delaunay.md).**
+Constrained Delaunay triangulation prerequisite.**
 A single n-gon over a closed loop needs no interior diagonals, no sweep, and no
 circumcircle test; the operator just hands the ordered vertex cycle to the
 n-gon face constructor. See §1.1.
@@ -102,7 +102,7 @@ compute, no choice of diagonals (contrast
 Delaunay question of any kind.
 
 **Consequence for the CDT prerequisite.** The
-[FOLLOWUPS "Fill family ↔ CDT"](https://github.com/kurn-app/bmesh-parity/blob/main/FOLLOWUPS.md) breakdown listed
+FOLLOWUPS "Fill family ↔ CDT" breakdown listed
 edgeloop-fill among the "likely CDT consumers." That guess resolves to **no:
 edgeloop-fill does not consume the `CdtProvider`.** It is the *cheapest* member
 of the fill family — strictly an ordering pass plus one n-gon construction. A

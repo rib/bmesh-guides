@@ -87,11 +87,11 @@ kind. The fill engine is a graph search over the tagged edges
 ([`HOLES_FILL.md`](HOLES_FILL.md) §4), not a geometric triangulator.
 
 **Consequence for the CDT prerequisite.** The
-[FOLLOWUPS "Fill family ↔ CDT"](https://github.com/kurn-app/bmesh-parity/blob/main/FOLLOWUPS.md) breakdown's
+FOLLOWUPS "Fill family ↔ CDT" breakdown's
 "likely CDT consumers" guess resolves to **no** for edge-net fill for the same
 reason it resolved to no for holes-fill: edge-net fill caps each minimal cycle
 with a single n-gon, not a triangle soup, so it does **not** consume the
-[constrained-Delaunay prerequisite](https://github.com/kurn-app/bmesh-parity/blob/main/prerequisites/constrained_delaunay.md).
+constrained-Delaunay prerequisite.
 It belongs with [`holes_fill`](HOLES_FILL.md) and
 [`edgeloop_fill`](EDGELOOP_FILL.md) on the *non-triangulating* side of the fill
 family. A loopmesh implementation needs the shared edgenet minimal-cycle search

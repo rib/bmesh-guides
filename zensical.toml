@@ -1,6 +1,7 @@
 [project]
 site_name = "BMesh Guides"
 site_description = "Radial-edge mesh topology, BMesh, and mesh editing operators"
+site_url = "https://rib.github.io/bmesh-guides/"
 repo_name = "rib/bmesh-guides"
 repo_url = "https://github.com/rib/bmesh-guides"
 docs_dir = "docs"

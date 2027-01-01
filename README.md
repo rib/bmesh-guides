@@ -35,6 +35,18 @@ for generating images to review.
 To validate links and build the static site into `site/`, run
 `uvx --isolated zensical==0.1.3 build --clean --strict`.
 
+## Published site
+
+The guides are published at <https://rib.github.io/bmesh-guides/>. A push to
+`main` starts [the workflow](.github/workflows/pages.yml), which runs the strict
+build above and publishes `site/` to GitHub Pages. You can also start it by hand
+on `main` from the repository's Actions tab. A failed build leaves the published
+site as it was. Pull requests are built but not published, and only
+`rib/bmesh-guides` publishes.
+
+Publishing needs one repository setting, made once by the owner: under
+Settings → Pages, set Source to "GitHub Actions".
+
 ## Why radial-edge meshes?
 
 A *boundary representation* describes a surface by its vertices, edges, and
@@ -1073,7 +1085,7 @@ its Euler-operator core:
     positions pinned at a tolerance loose enough for a different solver but tight
     enough to catch an assembly divergence (§10). Cross-links
     [`SMOOTH_VERT.md`](operators/SMOOTH_VERT.md) as the uniform/explicit cousin
-    and the [Laplacian solve prerequisite](../bmesh-parity/prerequisites/laplacian_solve.md)
+    and the Laplacian solve prerequisite
     as the solver half this guide's assembly half pairs with.
 
 48. **[`SPIN.md`](operators/SPIN.md)** — the **spin** operation: BMesh's
@@ -1208,7 +1220,7 @@ its Euler-operator core:
     operation: take an input vertex set, compute the 3D convex hull of the
     vertex *positions*, and materialise it as faces in the mesh. The chapter
     is firewalled from the hull *math* (which lives in the now-✅
-    [Convex hull (3D) prerequisite](../bmesh-parity/prerequisites/convex_hull.md))
+    Convex hull (3D) prerequisite)
     and develops only the **surgery + classification**: the §1 parameter set
     (`input` verts drive the cloud; the single `use_existing_faces` knob — no
     `delete_unused` / `make_holes` BMOP params, those are editor-tool
@@ -1230,7 +1242,7 @@ its Euler-operator core:
     regions they enclose, and span those regions with triangles. The fill
     engine is a **scanline sweep** (§1.2.4, with a worked example), *not* a
     constrained-Delaunay triangulation — it does **not** consume the
-    [CDT prerequisite](../bmesh-parity/prerequisites/constrained_delaunay.md);
+    CDT prerequisite;
     Delaunay-ness only enters via the optional `use_beauty` post-pass. The
     chapter develops the §1 parameter set (`edges`, `normal`, `use_beauty`,
     `use_dissolve`), the §3 fill-normal derivation and 2D frame, the §4
@@ -1327,7 +1339,7 @@ its Euler-operator core:
     cap each loop with a **single n-gon** face. The §1.1 load-bearing fact is
     that this is **not** a triangulation — one face per loop, no interior edges
     or verts — so it does **not** consume the
-    [CDT prerequisite](../bmesh-parity/prerequisites/constrained_delaunay.md)
+    CDT prerequisite
     (resolving a `FOLLOWUPS.md` Fill-family↔CDT open question). The chapter
     develops the §1 slot set (`edges`, `mat_nr`, `use_smooth`), the §3
     vertex-collection + `#verts == #edges` count gate, the §4 exactly-two-loop-
@@ -1347,7 +1359,7 @@ its Euler-operator core:
     regular grid of **quad** faces. The §1.1 load-bearing fact mirrors the rest
     of the fill family: grid-fill is a *structured* fill (interpolated lattice of
     quads), **not** a triangulation, so it does **not** consume the
-    [CDT prerequisite](../bmesh-parity/prerequisites/constrained_delaunay.md). The
+    CDT prerequisite. The
     chapter develops the §1 slot set (`edges`, `mat_nr`, `use_smooth`,
     `use_interp_simple`), the §2 structural picture (the two side loops + two
     discovered rail loops form the grid boundary; only interior verts are
@@ -1386,7 +1398,7 @@ its Euler-operator core:
     load-bearing fact mirrors [`EDGELOOP_FILL.md`](operators/EDGELOOP_FILL.md):
     this is **not** a triangulation — one face per hole, no interior diagonals —
     so it does **not** consume the
-    [CDT prerequisite](../bmesh-parity/prerequisites/constrained_delaunay.md)
+    CDT prerequisite
     (resolving the last `FOLLOWUPS.md` Fill-family↔CDT open item for holes-fill).
     §1.2 frames it as a thin wrapper over the shared **edgenet minimal-cycle
     fill** core (documented to implementable depth in §4). The chapter develops
@@ -1611,7 +1623,7 @@ its Euler-operator core:
     reference** from [`HOLES_FILL.md`](operators/HOLES_FILL.md) §4 rather than
     restating. Like holes-fill this is **not** a triangulation (one face per cell,
     no interior diagonals), so it does **not** consume the
-    [CDT prerequisite](../bmesh-parity/prerequisites/constrained_delaunay.md)
+    CDT prerequisite
     (§1.1). The chapter develops the §1 slot set (`edges`, `mat_nr`, `use_smooth`,
     and the **inert** `sides` slot), §1.2's framing of the shared core and the
     *distinct* `edgenet_prepare` endpoint-bridging operator (which edge-net fill

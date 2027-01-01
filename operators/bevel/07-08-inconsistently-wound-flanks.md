@@ -370,7 +370,7 @@ side of itself — so the strip and the untouched flank genuinely share **one ed
 element**, and nothing cracks. The **count delta is identical to the consistent
 case** — same `V`, `E`, `F` — and only the positions differ. Beveling one edge
 of the reversed face of
-[`Fixture::cube_one_face_inverted`](../../../bmesh-compat-tests/src/fixtures.rs) at
+`Fixture::cube_one_face_inverted` at
 `offset = 0.2` gives `10 V / 15 E / 7 F`, exactly as the plain `cube()` does,
 but with both strip verts on the reversed face's side sitting at the unmoved
 corner positions.
@@ -614,7 +614,7 @@ corners of the two rebuilt quads are off-diagram left and right.
 ```
 
 Concretely, beveling the shared edge of
-[`Fixture::two_quads_shared_edge_noncontiguous`](../../../bmesh-compat-tests/src/fixtures.rs)
+`Fixture::two_quads_shared_edge_noncontiguous`
 (6 V / 7 E / 2 F) at `offset = 0.2` gives **8 V / 12 E / 3 F**, against the
 consistent fixture's 8 V / **10** E / 3 F. The two extra edges are exactly the
 crack: none of the three output faces shares an edge with another, so the twelve
@@ -815,7 +815,7 @@ because no rail is shared with anything that could disagree.
 > paths from the rule above and the anchor question never arises in either.
 
 **Worked, on the twisted fixture.** Bevel `{1, 2}` of
-[`Fixture::two_quads_shared_edge_noncontiguous`](../../../bmesh-compat-tests/src/fixtures.rs)
+`Fixture::two_quads_shared_edge_noncontiguous`
 at `offset = 0.25`, `segments = 2`; everything stays in `z = 0`. (The offset is
 `0.25` here and `0.2` in the count-delta paragraphs above and in §7.8.4 for one
 reason only: `0.25` is the offset the two winding pins cited below actually run

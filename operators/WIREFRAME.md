@@ -1348,7 +1348,7 @@ reachable. Either way the modifier-layer behaviour is unobservable through
 `bms_wireframe`. They are therefore
 **triaged-excluded** — by-design omissions, not unimplemented parity gaps — and
 carry 🚫 rows in the matrix file
-[`bmesh-parity/operators/wireframe.md`](https://github.com/kurn-app/bmesh-parity/blob/main/operators/wireframe.md).
+`bmesh-parity/operators/wireframe.md`.
 This follows the established exclusion convention for modifier/sculpt-layer data
 documented in [`BMESH.md`](../BMESH.md) §10.2, and the local precedent of the §9
 `material_offset` BMOP-layer 🚫 row.
@@ -1380,9 +1380,9 @@ documented in [`BMESH.md`](../BMESH.md) §10.2, and the local precedent of the �
 The precedent for both is the §9 BMOP-layer `material_offset` 🚫 row together
 with the [`BMESH.md`](../BMESH.md) §10.2 modifier/sculpt-data exclusion
 convention (the same convention behind the Multires `CD_MDISPS` 🚫 rows on
-[`inset_region`](https://github.com/kurn-app/bmesh-parity/blob/main/operators/inset_region.md),
-[`solidify`](https://github.com/kurn-app/bmesh-parity/blob/main/operators/solidify.md), and
-[`reverse_faces`](https://github.com/kurn-app/bmesh-parity/blob/main/operators/reverse_faces.md)): behaviour that
+`inset_region`,
+`solidify`, and
+`reverse_faces`): behaviour that
 is genuinely Blender-modifier/editor-specific, not part of mesh-kernel semantics,
 and invisible to the canonical comparison is excluded rather than tracked as an
 open gap.
