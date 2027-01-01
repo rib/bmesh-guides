@@ -160,12 +160,12 @@ non-trivial linear block to be observable; *here*, the `matrix` already carries 
 non-trivial linear block, so even a simple translation `space` is observable —
 and indeed that is exactly the frame that recentres the scale.
 
-(The same singular-`space` zeroed-inverse guard applies as in transform — a
-non-zero but singular `space` collapses every named vert to the origin via the
-conjugation, TRANSFORM.md §4.1. This is `space` behaviour, inherited unchanged. It
-is *distinct* from a singular **`matrix`** caused by a zero scale factor, which is
-scale's own edge case and collapses geometry onto a plane/line/point in place,
-not onto the origin — see §4.)
+The inverse of `space` follows [`TRANSFORM.md`](TRANSFORM.md) §4.1: it is all zeros
+unless the size of the single-precision determinant is greater than exactly 0. A
+non-zero `space` such as `diag(1, 1, 0)` sends every named vertex to the origin, and a
+uniform scale of `1e-4` is inverted like any other frame. A `matrix` made singular by
+a zero scale factor is a different case: it collapses the geometry onto a plane, line
+or point in place, not onto the origin (§4).
 
 ---
 

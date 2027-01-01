@@ -321,6 +321,12 @@ the UVs that painting it directly would give.
 The same formula applies at one and two segments, where every cap is a fan. §7
 lists the UVs.
 
+**A matrix without an inverse.** `matrix` is inverted by the rule in
+[`TRANSFORM.md`](TRANSFORM.md) §4.1, which gives all zeros when there is no inverse.
+`diag(1, 1, 0)`, `diag(0, 1, 1)` and the all-zeros matrix have none. Every position
+then maps back to `(0, 0)`. With a non-zero `radius`, every corner of the cap gets
+`(0.5, 0.5)`. Under a uniform scale of `1e-4` or `1e-5` the UVs are those of the identity.
+
 Note the doubly-degenerate corner: when `radius = 0` (§7) **and** the ring is
 capped **and** `calc_uvs` is set, the `0.5 / radius` scale factor above divides
 by zero. The collapsed-ring positions are all `(0, 0)` in local space, so the

@@ -275,12 +275,58 @@ The unit UV square is partitioned by whether the ends are capped:
 Each cap loop is unwrapped **radially**: the loop's vertex world position is
 mapped back through `inverse(matrix)` into the local `z`-axis frame, and its
 local `x`/`y` (scaled by `uv_radius / radius` and offset to that cap's centre)
-become the UV. The two caps are distinguished by face normal — whichever cap
-faces along the transformed local `+z` is the "top". The radial scale uses
-`uv_radius / radius` for that cap's radius, **falling back** to the opposite
+become the UV. Which centre and which radius a cap gets is decided by its normal, as
+described below. The radial scale uses
+`uv_radius / radius` for the radius so chosen, **falling back** to the opposite
 ring's radius (and finally to `uv_radius` itself) when a radius is `0` — this is
 what lets a true cone's surviving cap still unwrap sensibly even though the
 collapsed end has no radius of its own.
+
+**Which centre a cap gets.** Compute the normal of each cap triangle from its
+transformed vertices, and the direction `up` by applying the 3×3 part of `matrix` to
+`(0, 0, 1)`. Normalize both. A vector whose squared length is `1e-35` or less becomes
+the zero vector. If the dot product of the two is greater than 0, the triangle gets the
+top centre `(0.25, 0.25)` and is scaled by `radius2`. Otherwise it gets the bottom
+centre `(0.75, 0.25)` and is scaled by `radius1`. The ring that the cap closes is not
+looked at. With two non-zero radii and at least three segments the results are:
+
+| `matrix` | cap of the `+h` ring | cap of the `-h` ring |
+|---|---|---|
+| determinant greater than 0 | top | bottom |
+| determinant less than 0, such as `diag(1, 1, -1)` | bottom | top |
+| `diag(1, 1, 0)`, `diag(0, 1, 1)`, all zeros | bottom | bottom |
+
+The first two rows assume that neither vector is that short. A uniform scale of `1e-10`
+has an inverse, but both caps get the bottom centre.
+
+At one or two segments a cap has no area. Under the identity its normal is the zero
+vector, so both caps get the bottom centre. At two segments a scale or a translation
+keeps it zero. Under a rotation, rounding decides its sign, so that centre is not fixed.
+
+At one segment the wall still has four
+corners (§7), so it is unwrapped as a strip: `(b_0, t_0, t_0, b_0)` gets `(1, 0.5)`,
+`(1, 1)`, `(0, 1)` and `(0, 0.5)`. A port that drops the repeated corners keeps the
+first UV at each vertex, `(1, 0.5)` and `(1, 1)`.
+
+A matrix that mirrors turns the winding of the transformed triangle against `up`, so
+the two caps change places, and with unequal radii each is scaled by the other ring's
+radius. With `radius1 = 2`, `radius2 = 1`, the `-h` cap has a UV radius of
+`0.24 · 2 = 0.48` around the top centre, and some of its UVs are below 0.
+
+Under `diag(1, 1, 0)` and the all-zeros matrix `up` is the zero vector. Under
+`diag(0, 1, 1)` each cap is flattened to a line, and its normal is the zero vector. The
+dot product is 0 in all three, which gives the bottom centre.
+
+**A matrix without an inverse.** `matrix` is inverted by the rule in
+[`TRANSFORM.md`](TRANSFORM.md) §4.1, which gives all zeros when there is no inverse.
+Every position then maps back to `(0, 0)`, so under the three matrices of the last row
+every corner of both caps gets `(0.75, 0.25)`. Under a uniform scale of `1e-4` or
+`1e-5` the UVs are those of the identity.
+
+With two non-zero radii the side wall is a strip, which uses neither the inverse nor
+`up`, so no matrix changes its UVs. With one radius of 0 the wall is unwrapped
+radially: each face gets its centre and radius by its own normal, as a cap triangle
+does. Uncapped, both centres are `(0.5, 0.5)` and `uv_radius` is `0.5`.
 
 Two implementation notes:
 
@@ -439,8 +485,13 @@ governs only the caps.)
   stops on the assert, and a release build leaves `b_0`'s disk cycle corrupt, so
   the raw count `(V, E, F) = (2, 2, 1)` is not a result to reproduce. A port
   should drop the repeated corners and build the wall as the 2-gon `(b_0, t_0)`
-  on the rung edge, giving `(2, 1, 1)`. Capped, BMesh already builds that 2-gon,
-  because the caps close the ring.
+  on the rung edge, giving `(2, 1, 1)`.
+
+  Capped, the counts are `(4, 3, 3)`. The three edges are the two cap spokes and the
+  rung, and no edge joins a vertex to itself. BMesh's faces still repeat their corners:
+  the wall is `(b_0, t_0, t_0, b_0)` and each cap is its centre followed by the ring
+  vertex twice. A port that drops the repeated corners gets three 2-gons on the same
+  three edges.
 
 - **`radius1 = 0` xor `radius2 = 0` — a true cone (apex collapse).** Exactly one
   ring collapses to a single apex vertex; the side wall on that end becomes

@@ -174,8 +174,9 @@ frame**:
 // reflection negates `axis` there; the inverse maps back. With the
 // identity matrix this reduces to "negate the world `axis` coordinate".
 fn reflect_clone_positions(clone_verts: &[VertRef], matrix: Mat4, axis: Axis) {
-    let to_mirror = matrix;
-    let from_mirror = matrix.inverse();
+    // All zeros mean "no frame": reflect in world space (§3.2).
+    let to_mirror = if matrix.is_zero() { Mat4::IDENTITY } else { matrix };
+    let from_mirror = invert_or_zero(to_mirror); // TRANSFORM.md §4.1
     let mut scale = Vec3::ONE;
     scale[axis] = -1.0; // the reflection: flip exactly one axis
     for v in clone_verts {
@@ -232,6 +233,22 @@ opposite way from a non-flipped copy) and through any **orientation-sensitive
 attribute** (a loop's "next" direction, tangent-space UVs). So a scaffold that
 wants to pin the winding flip must compare **normals** (or an orientation-bearing
 attribute), not bare topology — see §8.
+
+### 3.2 A `matrix` without an inverse
+
+The reflection is a transform whose `space` is `matrix`, so the two tests of
+[`TRANSFORM.md`](TRANSFORM.md) §4.1 apply:
+
+- **All zeros** mean that there is no frame. The clones are reflected in world space,
+  as with the identity.
+- **Any other matrix with a determinant of exactly 0**, such as `diag(1, 1, 0)`, has
+  the all-zeros matrix as its inverse. Every clone goes to `(0, 0, 0)`, and those
+  on the seam then weld onto their originals (§4). The originals do not move.
+- **A tiny matrix** is inverted like any other. A uniform scale of `1e-4` reflects the
+  clones as the identity does.
+
+The seam test reads the originals' world positions (§4), so none of this changes which
+clones weld.
 
 ---
 

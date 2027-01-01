@@ -157,10 +157,11 @@ non-trivial linear block, so even a simple `space` frame is observable. A
 `space`-decorated rotate scaffold therefore pins `space` straightforwardly — it
 does not need the "the frame must be non-trivial" workaround translate needs.
 
-(The same singular-`space` zeroed-inverse guard applies as in transform — a
-non-zero but singular `space` collapses every named vert to the origin via the
-conjugation, TRANSFORM.md §4.1. This is `space` behaviour, inherited unchanged;
-rotate's own matrix is never singular.)
+The inverse of `space` follows [`TRANSFORM.md`](TRANSFORM.md) §4.1: it is all zeros
+unless the size of the single-precision determinant is greater than exactly 0. A
+non-zero `space` such as `diag(1, 1, 0)` sends every named vertex to the origin, and a
+uniform scale of `1e-4` is inverted like any other frame. `cent` is a point in the
+frame, so under that scale a pivot at world `p` is passed as `1e-4 · p`.
 
 ---
 

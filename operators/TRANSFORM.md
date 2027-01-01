@@ -180,7 +180,7 @@ fn effective_transform(matrix: Mat4, space: Mat4) -> Mat4 {
         // non-zero *singular* `space` the inverse is the zeroed 4x4 by
         // convention (§4.1), so the product becomes the zero matrix and every
         // named vert collapses to the origin — never NaN.
-        space.inverse() * matrix * space
+        invert_or_zero(space) * matrix * space // §4.1
     }
 }
 ```
@@ -238,79 +238,65 @@ For a loopmesh consumer that always transforms in world space, `space` is the
 zero sentinel and the effective transform is just `matrix`; the `space` machinery
 is only consulted when the caller supplies a non-zero frame.
 
-### 4.1 A non-zero `space` that is singular — the zeroed-inverse convention
+### 4.1 A `space` without an inverse
 
-There is a third class of `space` matrix beyond "all-zeros sentinel" and
-"invertible frame": a `space` that is **non-zero but singular** (determinant 0),
-for example `diag(1, 1, 0)` — a frame that flattens the `z` axis. This case is
-**not** the all-zeros sentinel (it has non-zero entries), so the sentinel check
-of §4 does **not** fire and the implementation falls into the conjugation branch
-`space⁻¹ · matrix · space`. The conjugation then has to invert a matrix that has
-no inverse. What should happen?
+The inverse of `space` is taken by this rule:
 
-**The convention is: a singular `space` produces a *zeroed* inverse, the
-effective transform therefore collapses to the zero matrix, and every named
-vert is mapped to the origin `(0, 0, 0)`.** This matches the behaviour of
-Blender's general 4×4 matrix-inverse routine, which does **not** propagate a
-NaN/inf result for a non-invertible input: it detects the zero (or
-near-zero) determinant and returns the all-zeros 4×4 as the "inverse". Feeding
-that zeroed inverse through the conjugation gives
+- Compute the determinant of the 4×4 matrix in single precision.
+- If its size is greater than exactly 0, the matrix counts as having an inverse. Below
+  about `3e-39`, which a uniform scale of `1e-13` reaches, the reciprocal of the
+  determinant overflows. The result is then whatever single precision gives and may not
+  be finite, so nothing should depend on it.
+- Otherwise the inverse is the all-zeros 4×4.
+
+There is no tolerance. A uniform scale of `1e-4` has a determinant of about `1e-12`,
+and one of `1e-5` about `1e-15`. Both are inverted, and with a `matrix` of rotation
+and scale the vertices go where `matrix` alone sends them.
+
+A non-zero `space` such as `diag(1, 1, 0)` has a determinant of 0. It is not the
+all-zeros sentinel of §4, so the conjugation is done, with the zeroed inverse. The
+effective transform is then the zero matrix:
 
 ```text
 effective = (zeroed inverse) · matrix · space
-          = 0 · matrix · space
-          = 0          # the all-zeros 4×4
+          = 0
 ```
 
-and applying the zero matrix to any homogeneous point sends it to the origin.
-So for `space = diag(1, 1, 0)` the operator leaves *every* named vert at
-`(0, 0, 0)`, regardless of the vert's input position or of `matrix`.
+Every named vertex goes to `(0, 0, 0)`, whatever its position and whatever `matrix`
+is.
 
 ```rust
-// Conceptual. Singular `space` is NOT the all-zeros sentinel, so it takes the
-// conjugation branch — but the inverse of a singular matrix is, by convention,
-// the zero matrix (matching Blender's invert routine), not a NaN-laden result.
 fn effective_transform(matrix: Mat4, space: Mat4) -> Mat4 {
     if space.is_zero() {
-        matrix                        // §4 sentinel: skip the conjugation
+        matrix // the sentinel of §4
     } else {
-        let inv = invert_or_zero(space); // singular -> all-zeros 4x4
-        inv * matrix * space          // singular space -> 0 * matrix * space = 0
+        invert_or_zero(space) * matrix * space
     }
 }
 
-// The load-bearing helper: never let a singular inverse propagate NaN/inf.
 fn invert_or_zero(m: Mat4) -> Mat4 {
-    if m.determinant().abs() <= SINGULAR_EPSILON {
-        Mat4::ZERO            // singular: zeroed inverse, per the convention above
-    } else {
+    if m.determinant().abs() > 0.0 { // single precision, no tolerance
         m.inverse()
+    } else {
+        Mat4::ZERO
     }
 }
 ```
 
-This is the sharp distinction the implementor must keep straight — there are
-**two** non-invertible `space` inputs and they behave **differently**:
+| `space` | Conjugation | Effective transform | Vertices |
+|---|---|---|---|
+| all zeros | skipped | `matrix` | mapped by `matrix` |
+| not all zeros, determinant 0 | done, with the zeroed inverse | `0` | all at the origin |
+| determinant not 0 | done | `space⁻¹ · matrix · space` | mapped as in §4 |
 
-| `space` input | Is it the sentinel? | Conjugation taken? | Effective transform | Result on verts |
-|---|---|---|---|---|
-| all-zeros `0` | **yes** (sentinel) | **no** — skipped | `matrix` | verts mapped by `matrix` |
-| non-zero singular (e.g. `diag(1,1,0)`) | no | **yes**, with a *zeroed* inverse | `0` (zero matrix) | **all verts collapse to the origin** |
-| non-zero invertible | no | **yes** | `space⁻¹ · matrix · space` | conjugated map (§4) |
+An implementation needs both tests. Many inverse routines divide by the determinant
+without a test and return NaN or infinite values for `diag(1, 1, 0)`, and those would
+reach the positions.
 
-The trap, and the explicit implementor requirement: a naive conjugation that
-calls a general matrix-inverse routine which returns NaN/inf for a singular
-input (many linear-algebra libraries do — for example a `Mat4::inverse()` that
-divides by a zero determinant without a guard) will write **NaN positions** to
-every named vert and diverge from the reference behaviour. A parity
-implementation **must detect a singular `space`** (zero, or near-zero,
-determinant) **and substitute a zeroed inverse** — i.e. clamp the
-non-invertible inverse to the all-zeros matrix rather than propagating
-NaN/inf. The observable contract is finite: every named vert lands at the
-origin, never at a NaN coordinate. (Note this is a *different* guard from the
-all-zeros sentinel check: the sentinel check prevents the zero matrix from ever
-reaching the inverse at all; the zeroed-inverse guard handles a non-zero matrix
-that nonetheless cannot be inverted. An implementation needs both.)
+Translate, scale, rotate and spin pass their `space` on, and mirror
+([`MIRROR.md`](MIRROR.md) §3.2) passes its `matrix` as one, so both tests apply there. The default UVs of create-circle
+([`CREATE_CIRCLE.md`](CREATE_CIRCLE.md) §4) and create-cone
+([`CREATE_CONE.md`](CREATE_CONE.md) §4) use the same inverse, without the sentinel.
 
 ---
 
