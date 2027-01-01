@@ -165,8 +165,10 @@ one face (the loops were the open rim of an existing surface) becomes manifold.
 
 Three things must be established before any vertex is placed: the **two side
 loops**, the **two rail loops**, and a consistent **corner correspondence**
-between them. Each step has a rejection it can trigger; grid-fill is
-all-or-nothing — any failure fills nothing and produces an empty `faces.out`.
+between them. Each step has a rejection it can trigger. A rejected call makes no
+element and `faces.out` is empty. A call that §3.1 rejects changes nothing at all. One
+that gets as far as the search of §3.2 can still show side edges that were hidden, and
+it changes the order of the edges round some vertices (§3.4c).
 
 ### 3.1 The two opposing side loops, and the two-open-loops gate
 
@@ -185,6 +187,9 @@ The result must be **exactly two** loops:
   no endpoints to attach rails to, so the rectangular-grid assumption breaks; the
   operator rejects rather than guessing.
 
+Hidden flags are not read here. A hidden edge or vertex in the input counts like a
+visible one, and a call that is rejected here leaves it hidden.
+
 Label the two open side loops **A** and **B**. Loop A's endpoints are
 `a_first` and `a_last`; loop B's are `b_first` and `b_last`. The side length
 `cols` is A's vertex count (B is reconciled to the same count in §3.4).
@@ -195,14 +200,97 @@ The two rails are the sides that connect A to B. They are **not** in the input
 edge set — the operator finds them by searching the mesh for a path of
 **wire-or-boundary** edges between A's and B's endpoints.
 
-So that the search cannot wander back along the side loops themselves, the
-operator first temporarily hides A's and B's edges (a transient state restored
-immediately after the search), then asks for two connecting paths. A rail edge is
-eligible when it is a wire edge or a boundary edge (an edge with at most one
-face) and is not hidden.
+**What a rail can use.** An edge is usable if it is not hidden and has no face or one
+face. Whether its vertices or its face are hidden makes no difference.
 
-If **no** connecting path is found, the loops are not joinable into a grid →
-reject ("loops are not connected by wire/boundary edges"). A pure pair of
+**Hidden flags of the sides.** The operator hides every edge of both sides before the
+first search, so that no rail runs along a side. After the last search it makes them
+visible. It clears the flag, and does not restore it, so a side edge that was hidden is
+visible after the call. This also holds if no rail is found or the rails overlap (§3.3).
+
+A side is a list of vertices here. For both passes, the edge between slot `i` and the
+slot before it is the one that `lookup(side[i], side[i-1])` finds, for `i` from 1 up, side
+A first and then side B. `lookup` is the query for the edge between two vertices of
+[`../BMESH_API.md`](../BMESH_API.md) §6. The choice matters if another edge joins the same
+two vertices:
+
+- The parallel edge can be found and hidden in place of the side edge. The side edge is
+  then usable, and a rail can run along it.
+- The searches change the first edge of some vertices. If the crossed pairing was taken,
+  side B is also reversed by the second pass (§3.3). So the second pass can find the other
+  edge of the two. The edge that was hidden first then stays hidden.
+
+**The search.** One search looks for a shortest path from a vertex of side A, the start, to
+one of side B, the target. It works from both ends in turn, one level at a time:
+
+```rust
+fn find_rail(mesh, start, target) -> Option<Vec<Vertex>> {
+    let mut usable = the edges that are not hidden and have at most one face;
+    let mut reached_from = { start: Start, target: Target };
+    let mut levels = { Start: [start], Target: [target] };
+    loop {
+        for end in [Start, Target] {
+            let mut next = [];
+            for vertex in levels[end] {                   // in the order they were reached
+                for edge in edges_round(vertex) {         // from its first edge
+                    if !usable.remove(edge) { continue }  // each edge is looked at once
+                    let other = edge.other(vertex);
+                    match reached_from[other] {
+                        None => {
+                            reached_from[other] = end;
+                            set_first_edge(other, edge);
+                            next.push(other);
+                        }
+                        Some(e) if e == end => {}
+                        Some(_) => return Some(path through edge),
+                    }
+                }
+            }
+            if next.is_empty() { return None }
+            levels[end] = next;
+        }
+    }
+}
+```
+
+`set_first_edge` makes the edge the first of the vertex's disk cycle
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5) and leaves the cycle's
+order as it is. The start and the target keep their first edge. For every other vertex
+reached, it is the edge by which the search came there. So it is also the way back: from
+both ends of the edge where the two halves meet, follow first edges to the start and to the
+target.
+
+The search stops at the first edge that joins the two halves, in the middle of a level. The
+vertices already added to `next` keep their new first edge. If a level adds no vertex, the
+search fails at once, and the other end does not get another turn. The first edges that it
+set stay set in both cases, and whether or not the call fills.
+
+**Equal routes.** The path is always a shortest one. Which of several it is depends on the
+order of the edges at both corners and on the way:
+
+- With two edges, the start's level reaches the middle vertices. Then the target's own
+  order decides: the rail goes through the middle vertex that its edges come to first.
+- With three, the start's order decides between the routes, since the start's second level
+  finds the meeting edge. If one of its vertices has several ways on, that vertex's order
+  decides among them.
+- With four, the target's second level finds it, and the target's order decides first.
+
+In general the end that finds the meeting edge decides first, the start if the number of
+edges is odd and the target if it is even. A search from one end alone takes another route
+in some of these cases.
+
+The order is the one at the time of the search, with the first edges that earlier searches
+of the same call have set. An example: side B's ends `b_first` and `b_last` are also joined
+by a wire, the left rail has three edges, and two routes of two edges lead from `a_last` to
+`b_last`. Round `b_last` the edges are the side edge, route 1, the wire, route 2. The first
+search comes to `b_last` along the wire, which becomes its first edge. The second search
+then meets route 2 before route 1. Without the wire it takes route 1.
+
+A rail is not limited to the border of one face or of one hole. Any chain of usable edges
+will do, and the shortest one is taken.
+
+If no pairing of the ends (§3.3) has a path for both rails, the loops are not joinable
+into a grid → reject ("loops are not connected by wire/boundary edges"). A pure pair of
 parallel open loops with nothing between them (e.g. two free wire chains with no
 rails) fails exactly here.
 
@@ -221,6 +309,11 @@ back to the swapped pairing:
    rails connect the *crossed* endpoints, and loop **B is reversed** so its
    vertex order runs the same way as A around the lattice.
 
+Each rail is a search of its own, in the order given here. If the first search of a
+pairing fails, the second one is not run. So the possible runs are two searches (both of
+step 1 succeed), or one or two in step 1 and then one or two in step 2. A first rail whose
+partner fails is dropped.
+
 Reversing B in the second case is what keeps the four corners coherent: without
 it, the rails would cross and the grid would be built with a twist. After this
 step the four corners are pinned:
@@ -234,9 +327,32 @@ step the four corners are pinned:
    rail_right runs  grid[cols-1][0] -> grid[cols-1][rows-1]
 ```
 
-A further sanity gate: if the two discovered rails **overlap** (share a vertex or
-edge, so they don't bound a clean rectangle) → reject ("connecting edge loops
-overlap").
+A further sanity gate: if the two discovered rails **overlap** (share a vertex, so they
+don't bound a clean rectangle) → reject ("connecting edge loops overlap"). This happens
+after the side edges are visible again. No other pairing is tried.
+
+**Parallel edges.** From here on a rail is a list of vertices, like a side. If two edges
+join neighbouring vertices of a member, the edge that the search used and the one that the
+later steps find can differ. Each step looks it up afresh (§3.2), and the lookup does not
+read hidden flags or count faces:
+
+| Step | Lookup |
+|---|---|
+| Split (§3.4) | the slot being processed, then its neighbour |
+| Vote (§4.2) and corners of the border (§7.2) | slot `i`, then slot `i + 1`, in lattice order |
+| Edges of a new face (§3.4b) | the pair in the order given there |
+| Collapse (§3.4b) | the survivor, then the far vertex, just before each edge moves |
+
+A lookup along a rail can find an edge with two or more faces, which the search cannot use.
+
+No edge is parallel to a piece of a split edge. So every piece between two slots of the
+input belongs to the edge that the first split there found.
+
+**A rail through a side.** A wire can lead a rail through an inner vertex of a side. Only
+the rails are tested against each other, so the operator goes on and builds the lattice
+with that vertex in two places. If the two places are in one cell, which takes an edge
+parallel to the side's first or last one, the face visits the vertex twice. It then also
+runs one of its edges twice, and a debug build of BMesh reports the face as invalid.
 
 > **Scaffold status.** Two A/B tests exercise this step. The
 > overlapping-rail rejection is pinned **determinately** by
@@ -250,11 +366,20 @@ overlap").
 > opposite to the bottom so the rails attach crossed): a faithful fill must
 > reverse one loop to span the frame with a clean, non-self-intersecting grid,
 > and both backends are pinned to the same clean grid, winding included (the
-> positions distinguish clean from twisted). No fixture can contrast the two
-> pairing branches, because both build the same grid. The corners are pinned by
-> side A's labelling (§3.4a), and B's reversal in step 2 only makes B agree with
-> the rails, so it changes neither the lattice nor the §4.2 winding. Which branch
-> fires depends on B's discovery labelling, which the output never shows.
+> positions distinguish clean from twisted). With the same rails, both branches build
+> the same grid. The corners are pinned by side A's labelling (§3.4a), and B's reversal in
+> step 2 only makes B agree with the rails. Which branch fires depends on B's discovery
+> labelling. It can show in the first edges that the failed searches leave, in the choice
+> between equal routes that follows from them, and in which of two parallel edges on side
+> B stays hidden (§3.2).
+>
+> The arms for §3.2 are in `op_grid_fill_rails.rs`: `grid_fill_hidden_…` for the flags,
+> `grid_fill_equal_routes_…` and `grid_fill_shorter_route_over_edges_of_two_faces` for
+> the routes, and `grid_fill_parallel_edge_on_a_…` and
+> `grid_fill_parallel_edge_of_several_faces_on_a_rail` for the lookups.
+> `grid_fill_rail_through_a_side` covers a rail through a side.
+> `grid_fill_rail_search` compares random sheets with holes, wires and hidden elements.
+> Each run compares BMesh with a model of this section first.
 
 ### 3.4 Span equalisation
 
@@ -704,8 +829,8 @@ lattice. It fixes four results together: the fan-apex corner (this section), the
 (the §4.2 base order runs counter-clockwise in lattice coordinates, so moving
 `grid[0][0]` to the other terminus of A reverses every face), and the §3.3
 pairing branch. The first three follow from `a_first` alone.
-The pairing branch also depends on how loop B was labelled, and it is the only one
-of the four that leaves no trace in the output (§3.3).
+The pairing branch also depends on how loop B was labelled. With the same rails
+it changes neither the faces nor their order. §3.3 says where it can show.
 
 On a **left–right symmetric** frame the two possible discovery labellings are mirror
 images. An implementation that adopts the other labelling places the fan apex on
@@ -741,8 +866,24 @@ A split keeps the member's edge on the side of the new vertex away from the surv
 The short edge that it adds runs from the survivor, its first stored end, to the
 scaffold, its second. The collapse removes the scaffold and the short edge. The
 scaffold's other edges pass to the survivor, each at the same stored end as before.
-So, outside the two cases below, every vertex and edge of the input keeps its place in
-storage and its two ends in order.
+So, outside the two cases under "When the places are not fixed", every vertex and edge of
+the input keeps its place in storage and its two ends in order, unless it has a parallel
+edge.
+
+If the survivor already has an edge to the same far vertex, the edge that passes to it is
+merged into that one and is gone. If there are several, the lookup of §3.3 picks one, with
+the edges round both vertices as they are at that moment
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.5). This need not be the
+lowest one, nor the first round the survivor. The one that was there keeps its place, flags
+and layers, and gets the other's faces (§3.4c). An edge of the input takes part in two ways:
+
+- An input edge joins a member's vertex to a vertex opposite. A new edge from the scaffold
+  to that vertex goes, so the input's edge is used, as it would be without a split.
+- A parallel edge lies beside the member edge that was split. The member edge goes, though
+  it is the input's, and the parallel one remains with the faces of both.
+
+Two new edges can also become one, at a corner where a side and a rail both have a scaffold
+(below).
 
 The edges that the operator adds come after those of the input. They are made with the
 faces, cell by cell in the order of §7.1. For a cell with the corners `c0 c1 c2 c3` in
@@ -792,7 +933,117 @@ keep the input's vertices in all cases.
 > cover equal spans, sides of 5 and 3 and rails of 5 and 3, in both orders.
 > `grid_fill_growths_whose_places_are_not_fixed` checks the table up to 20 against the
 > test's model of §3.4a, without running BMesh. `grid_fill_corner_data_search` checks on
-> BMesh that the input keeps its places in every frame that the two cases leave out.
+> BMesh that the input keeps its places in every frame that those two unfixed cases leave
+> out.
+
+### 3.4c The edges round each vertex and the faces round each edge
+
+The result has a fixed order of the edges round each vertex, from a first edge on
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5). It decides where later
+walks round the vertex start and which of two parallel edges a lookup finds. Two rules of
+§6.5 there are used throughout. An edge that is added goes just before the first edge, so
+it is the last of the walk. If the first edge is removed, the next one becomes the first.
+
+The order changes in these steps:
+
+1. **Searches.** Each search makes the edge by which it reached a vertex that vertex's
+   first edge (§3.2). Vertices off the frame are reached too. This is all that happens in a
+   call that finds no rail or whose rails overlap.
+2. **Splits**, for a member that grows. Let a split take the member edge `m`, with the
+   survivor `s` and the added vertex `t`. `m` leaves `s`, and the short edge `s`–`t` joins
+   `s` as its last. Round `t` the order is the short edge, then `m`.
+   A split alone leaves `m` first
+   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.1). Grid fill then
+   makes the short edge the first. At its other end, `m` keeps its place. The shorter side
+   grows first and then the shorter rail, each in the order of §3.4a. Each lookup reads the
+   order that the splits before it left. The vote, the corner data and the faces come after
+   all splits.
+3. **Faces.** Each new edge is added as the last one at both its ends, in the order in
+   which the edges are made (§3.4b). An interior vertex starts with no edge, so its first
+   edge is the first one made there.
+4. **Collapse.** The short edge leaves `s` and `t`. The other edges of `t` then move to the
+   end of `s`'s order one at a time, in `t`'s order: `m` first, and then the new edges made
+   at `t`. At their other ends they keep their places. An edge that is merged into another
+   (§3.4b) leaves both its ends, and the one it is merged into stays where it was.
+
+So if one vertex was added on `s`, the order round `s` at the end is:
+
+1. the edges that it had after the searches, without `m`, from its first edge, or from the
+   one after `m` if `m` was first;
+2. the new edges made at `s` itself, in the order made;
+3. `m`;
+4. the new edges made at `t`, in the order made.
+
+An edge that is merged into another (§3.4b) is in none of these groups. The one that it is
+merged into keeps its place in the first or second.
+
+An implementation that makes no splits has to sort `s`'s edges into this order. It is not
+the order in which the new edges are made, since those of `s` and of `t` are made in turn.
+`s` is a vertex of a member, and it is in two lattice slots, its own and `t`'s. New edges
+made for a corner of a cell in its own slot belong to the second group, and those for a
+corner in `t`'s slot to the fourth.
+
+> **Worked check.** Side A is `b0 b1 b2 b3`, side B is `t0 t1 t2`, and each rail is one
+> edge. Side B grows by one vertex `t`, which is on `t1` and splits `t1`–`t2`. Let the edges
+> round `t1` start as `t1`–`t0`, `t1`–`t2`. No search reaches `t1`. The split leaves
+> `t1`–`t0` and the short edge. The first cell makes `b1`–`t1`, and the second makes
+> `b2`–`t`. After the collapse the order is `t0`, `b1`, `t2`, `b2`, by the far ends.
+
+**Where the order is not fixed.** BMesh collapses the short edges in an order that comes
+from their memory addresses. This decides the order round:
+
+- a vertex that more than one added vertex is on. Each added vertex brings its edges to the
+  end when its turn comes. This includes a corner where a side and a rail both have one;
+- both ends of an edge that remains of two new ones (the corner with two scaffolds in
+  §3.4b), since either can be the one that goes.
+
+Round these vertices, only which edges there are is fixed. Any order will do. Round all
+others the order is as above, also in the same mesh.
+
+**The faces round each edge.** An edge also has a fixed order of its faces, from a first
+face on, the one at its radial entry
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5). A face that is put on
+an edge becomes the first, and the one that was first becomes the last. So `[a, b, c]` becomes `[f, b, c, a]`. Four steps change the order:
+
+1. **Split.** The faces of the member edge are put on both pieces one at a time, from the
+   first on. `[a, b, c]` becomes `[c, a, b]` on each. Each further split of a piece does the
+   same again.
+2. **New faces.** Each is put on its edges as it is made, cell by cell (§7.1).
+3. **Merge.** At the collapse, the faces of the edge that goes are put on the one that
+   remains, one at a time from the first on.
+4. **A cell left with two corners** (§3.4). Its face leaves its edges. If it was the first on
+   one, the next one round that edge becomes the first.
+
+For two common cases this gives:
+
+- A member edge has the faces `[e0, e1]` and is split once. The split gives `[e1, e0]`, and the
+  new face `f` gives `[f, e0, e1]`. Without a split it would be `[f, e1, e0]`.
+- An input wire joins `s` to a vertex on the opposite member, and a new edge at `t` is merged
+  into it. That edge has the faces of two cells, made in the order `f0`, `f1`, so it has
+  `[f1, f0]`. The merge takes `f1` first, and the wire ends with `[f0, f1]`. If the wire
+  already had a face `e`, it ends with `[f0, e, f1]`. An implementation that puts both faces
+  on the wire as it makes them gets `[f1, f0]` and `[f1, e, f0]`.
+
+The order is not fixed for an edge that gets faces from the collapse of more than one short
+edge, or that remains of two new ones.
+
+> **Test status.** `op_grid_fill_rails.rs` compares the edges round every vertex on both
+> backends. The `grid_fill_edge_order_…` arms cover equal and unequal spans, a hole, a rail
+> on the rim of a surface, calls that find no rail and rails that overlap.
+> `grid_fill_changes_which_parallel_edge_a_lookup_finds` shows a later query that returns
+> another edge. `grid_fill_rail_search` and `grid_fill_corner_data_search` compare the same
+> on random meshes, and compare the vertices whose order is not fixed by their set of edges.
+>
+> Both files also compare which faces each edge has, and BMesh's order of them with a model of
+> this section. They leave out the order of the faces in a mesh where it is not fixed which
+> vertex remains (the table in §3.4b). `grid_fill_parallel_edges_to_choose_from_at_the_collapse` and
+> `grid_fill_parallel_edge_that_the_collapse_finds_second` cover the choice in §3.4b. Two arms
+> compare loopmesh's order of the faces:
+> `grid_fill_face_order_round_an_edge_across_the_frame` and
+> `grid_fill_face_order_round_a_side_edge_of_several_faces`. They are ignored, since loopmesh
+> has another order there. The other arms print such edges and the two searches count them,
+> without failing. `grid_fill_parallel_edge_of_several_faces_on_a_rail` has some on rails, and
+> `grid_fill_rail_search` has none.
 
 ---
 
@@ -1196,7 +1447,7 @@ A cell gets a new face even if a face with the same corners exists. The existing
 unchanged and is not in `faces.out`. This also holds for a triangle that the collapse
 leaves on the corners of an existing triangle. The existing face still counts as a
 bordering face: it can vote (§4.2), and the new face can take its corner data (§7.2) and
-face data (§7.3) from it. A rail edge can have one face at most (§3.2). If the existing
+face data (§7.3) from it. An edge that the search uses for a rail can have one face at most (§3.2). If the existing
 face is on a rail edge, that edge can have no face outside the frame.
 
 ### 7.2 Corner data
@@ -1226,11 +1477,13 @@ left rail with the right rail at the same `y`. If only one of them has corners, 
 other takes them **with the ends exchanged**: its `low` is the first one's `high`, and
 its `high` is the first one's `low`. Now both have corners or neither has.
 
-**Side edges with several faces.** A side is the input, so its edges can have any number
-of faces. A rail edge has one at most (§3.2). The radial entry decides which face
-gives the corners. Each split of an edge moves the entry of both pieces back by one in
-the radial cycle ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.1). So a
-piece that came out of `k` splits uses the face `k` steps back from the edge's entry:
+**Member edges with several faces.** A side is the input, so its edges can have any number
+of faces. The edge that the search used for a rail has one at most (§3.2), but the lookup
+can find a parallel edge with more (§3.3). The rule below is the same for sides and rails.
+The radial entry decides which face gives the corners. Each split of an edge moves the
+entry of both pieces back by one in the radial cycle
+([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.1). So a piece that came out
+of `k` splits uses the face `k` steps back from the edge's entry:
 
 ```
 face_of_piece = radial[(entry + n - k % n) % n]    // radial in forward order, n faces
@@ -1342,6 +1595,14 @@ from their neighbours.
 - **Two parallel loops with no connecting edges.** Rail discovery finds no
   wire/boundary path → reject ("not connected"). The two loops alone do not
   define a grid; the rails must exist in the mesh.
+- **Hidden elements.** A hidden edge is never part of a rail. The search goes round it if
+  it can, and otherwise the call is rejected. Hidden vertices and faces are not looked at,
+  and a hidden side edge becomes visible (§3.2).
+- **Several shortest routes for a rail.** The order of the edges at both corners decides
+  (§3.2).
+- **An edge parallel to one of a member.** See §3.2 and §3.3 for which one is used, and
+  §3.4b for the one that remains on a member that grows.
+- **A rail through an inner vertex of a side.** Not rejected (§3.3).
 - **Overlapping rails.** The two discovered rails share geometry, so they don't
   bound a clean rectangle → reject (§3.3).
 - **Mismatched side (or rail) lengths.** Not an error and not a pure quad grid:
@@ -1462,14 +1723,22 @@ Strong cases to cover (built on fixtures from
   order rather than the lattice origin fails here intermittently.
 - **Rejection cases**: two parallel loops with no rails (not connected), a single
   loop / wrong loop count, a closed loop, overlapping rails — assert nothing is
-  created (§3, §8).
+  created (§3, §8). Compare the hidden flags and the edges round each vertex too, since
+  the search changes both.
+- **Rails**: hide a rail edge with and without a way round it, and hide everything but the
+  rails. Give a rail two routes of two, three and four edges, with both orders of the edges
+  at each corner.
+- **The edges round each vertex**: read them from the first edge on, on equal and unequal
+  spans, and off the frame too (§3.4c).
 
 ### Test status
 
 The A/B arms for topology, positions and rejected inputs are in
 `bmesh-compat-tests/tests/op_grid_fill.rs`. Those for corner data, face data, the
 flipped order and the order in storage are in `op_grid_fill_corner_data.rs` (§3.4b,
-§4.2, §7). Each arm in the first file drives
+§4.2, §7). Those for hidden elements, the choice of the rails, the edges round each vertex
+and the faces round each edge are in `op_grid_fill_rails.rs` (§3.2, §3.4c). Each arm in the
+first file drives
 BMesh's `grid_fill` through the `bms_grid_fill` / `bms_grid_fill_out` FFI shims as
 the oracle and `LoopMesh::grid_fill` as the candidate, and asserts the two
 canonical forms match with winding compared, free frames included (§4.2). The core

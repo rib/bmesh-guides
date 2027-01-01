@@ -947,9 +947,12 @@ exact start point and step direction, so a port must reproduce them:
   not always creation order: when a vertex splice or an edge collapse moves an edge's
   end to another vertex, the edge joins the end of that vertex's cycle, however old
   it is. Some operations also set an anchor directly. Those known are splitting a face
-  along an edge net, grid fill's search for its rails and the edge splits it makes on
-  a shorter side, and ungluing a single corner, which then moves that edge away. The
-  other edges keep their order, but the walk can then start at a later edge. When
+  along an edge net, grid fill's search for its rails and its edge splits, and
+  ungluing a single corner, which then moves that edge away. The other edges keep their
+  order, but the walk can then start at a later edge. Grid fill's search does this to every
+  vertex it reaches except its two ends, also when it finds nothing. Where one of its
+  members grows, the edges round the vertices that remain change their order as well, by
+  splits and edge collapses ([`operators/GRID_FILL.md`](operators/GRID_FILL.md) §3.4c). When
   several of a vertex's edges are created together while building one face, the order
   among *those* edges is the perimeter-edge creation order of `BM_face_create_verts` (§3, closing edge
   first, then the opening sweep) — which fixes which of two adjacent perimeter
