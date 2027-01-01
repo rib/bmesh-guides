@@ -92,14 +92,10 @@ the same vertex.
 1. Make the vertex `P(a, 0)` at `(0, r · sin φ_a, r · cos φ_a)`.
 2. If `a > 0`, make the edge from `P(a − 1, 0)` to `P(a, 0)`, with its ends stored in that order.
 
-Take the sine and cosine of `φ_a` from an angle of at most 45 degrees, so that equal latitudes on
-both sides of the equator get equal values and the poles are exactly on the axis:
-
-| Latitude | Angle `x`, as `2π` times the fraction | `sin φ_a` | `cos φ_a` |
-|---|---|---|---|
-| `4a < v` | `2a / 4v` | `sin x` | `cos x` |
-| `v ≤ 4a < 3v` | `(v − 2a) / 4v` | `cos x` | `sin x` |
-| `3v ≤ 4a` | `2(v − a) / 4v` | `sin x` | `−cos x` |
+Take the sine and cosine of `φ_a` by the rule for ring vertex `a` of `n = 2v` in
+[`CREATE_CIRCLE.md`](CREATE_CIRCLE.md) §2.1, steps 1 to 3. Only the first
+three rows of its table occur. Equal latitudes on both sides of the equator then get equal values,
+and the poles are exactly on the axis.
 
 **The steps.** Do this `u` times. The first step works on the first meridian, and each later one
 on the copy that the step before it made:

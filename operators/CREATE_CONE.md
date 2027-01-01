@@ -89,9 +89,10 @@ in radius and in the `∓h` height), and as `a` increases the rings are traced
 > end up wound to face **outward** (§3). Do not assume the circle's convention
 > carries over.
 
-The angle is taken from the **exact fraction** `a / n` of a full turn (the same
-numerical nicety as create-circle §2.1) so the cardinal vertices land on the
-axes exactly.
+Take `sin θ_a` and `cos θ_a` from the table in [`CREATE_CIRCLE.md`](CREATE_CIRCLE.md) §2.1, and
+compute the positions with the operations listed there. Only step 4 differs: both products are
+positive, `r1 · sin θ_a` and `r1 · cos θ_a` for the bottom ring and the same with `r2` for the top
+one. `h` is `0.5 · depth`. The sine and cosine are computed once and used for both rings.
 
 For `n = 8`, seen from `+z` with `+y` up and `+x` to the right:
 
@@ -442,9 +443,25 @@ looked at. With two non-zero radii and at least three segments the results are:
 The first two rows assume that neither vector is that short. A uniform scale of `1e-10`
 has an inverse, but both caps get the bottom centre.
 
-At one or two segments a cap has no area. Under the identity its normal is the zero
-vector, so both caps get the bottom centre. At two segments a scale or a translation
-keeps it zero. Under a rotation, rounding decides its sign, so that centre is not fixed.
+At one or two segments a cap has no area. At one segment two corners of its triangle are the same
+vertex, so its normal is the zero vector under any matrix, and the cap gets the bottom centre.
+
+At two segments the ring vertices are at exactly `(0, r)` and `(0, −r)` (§2.1), on one line with
+the centre. Under the identity, a translation or a scale along the axes the normal is the zero
+vector, and both caps get the bottom centre. Under a rotation the three transformed corners are
+rounded, which can move them off the line by a last bit. The normal is then not zero, and after it
+is normalized its direction is that of the rounding error. The test against `up` is the same as
+for any other cap, and each triangle is tested by itself. The two triangles of one cap can
+therefore get different centres, each with its own scale. With `radius1 = 2` and `radius2 = 1`,
+32 of the 96 cap triangles under 24 rotations get the top centre. The rotations are those of
+`disc_matrices` in the compat tests, with `depth = 2`.
+
+Use the same steps at two segments as at any other count. Compute the positions, the centres
+included, by [`CREATE_CIRCLE.md`](CREATE_CIRCLE.md) §2.1, the normal of a cap triangle by
+[`BMESH.md`](../BMESH.md) §11.1.1 and that of a wall face by §11.1.2, from the face's first corner.
+`up` is the third column of `matrix` without its translation, normalized by §11.1.4. Take the dot
+product in the order `x`, `y`, `z`. With ring positions from the sine and cosine of `θ_a` itself,
+the flat cap gets a false normal even under the identity.
 
 At one segment the wall still has four
 corners (§7), so it is unwrapped as a strip: `(b_0, t_0, t_0, b_0)` gets `(1, 0.5)`,
@@ -497,8 +514,9 @@ copies its UVs from the corners of the fan at the same ring edges and vertices.
 
 At `n = 2` the wall lies in one plane with the axis. Its normal is at right angles to
 `up`, and the dot product is exactly 0 under the identity, a scale or a translation. The
-wall then gets the bottom centre with either radius zero. Under a rotation, rounding
-decides the sign, as for the caps.
+wall then gets the bottom centre with either radius zero. Under a rotation the dot product is
+a rounding error, and its sign decides as for the caps, for each of the two wall faces by itself.
+16 of the 48 wall faces get the top centre under the same 24 rotations, with either radius zero.
 
 With both radii zero no face is left at `n ≥ 2`, so there are no UVs.
 
@@ -812,7 +830,8 @@ post-operator meshes are **isomorphic per
   `-h` and top at `+h`), each apex/centre at the transformed axis point, within the
   comparison's position quantisation. The `radius1`/`radius2`/`depth`/`matrix`
   interaction and the zero-radius collapse are pinned by the position
-  comparison.
+  comparison. The quantisation hides the rule of §2.1, so compare the positions
+  of both rings by their bits as well.
 
 - **Winding** — the side wall radially outward, each cap facing outward along
   its `±z` (§3). An orientation-sensitive comparison pins this; the clockwise

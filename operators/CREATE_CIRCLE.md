@@ -74,17 +74,41 @@ and as `a` increases the ring is traced **counter-clockwise** as seen from the
 `+z` side (vertex `1`, for a four-segment circle, lands on the `-x` axis). The
 sign convention on `x` — the negation in `local.x` — is exactly what makes the
 traversal counter-clockwise from `+z`, so that when the ring is capped the cap
-face's right-hand-rule normal points toward `+z` (§3). An implementation is
-free to choose any equivalent parametrisation that places `n` evenly spaced
-points on the radius-`r` circle wound counter-clockwise from `+z`; the precise
-assignment of `sin`/`cos` to `x`/`y` is not itself observable beyond the
-resulting positions and winding.
+face's right-hand-rule normal points toward `+z` (§3).
 
-The angle is taken from the **exact fraction** `a / n` of a full turn, so the
-cardinal points (e.g. `a = 0`, and `a = n/4`, `n/2`, `3n/4` when those are
-integers) land on the axes exactly rather than carrying floating-point drift —
-a numerical nicety that the position comparison's quantisation absorbs anyway
-(§8).
+**Sine and cosine.** Do not pass `θ_a` to the sine and cosine functions. Measure the angle from
+the nearest axis instead, which gives an angle `x` of at most 45 degrees, and get both values from
+`sin x` and `cos x`:
+
+| Vertices | `x`, as `2π` times the fraction | `sin θ_a` | `cos θ_a` |
+|---|---|---|---|
+| `8a < n` | `a / n` | `sin x` | `cos x` |
+| `n ≤ 8a < 3n` | `(n − 4a) / 4n` | `cos x` | `sin x` |
+| `3n ≤ 8a < 5n` | `(n − 2a) / 2n` | `sin x` | `−cos x` |
+| `5n ≤ 8a < 7n` | `(4a − 3n) / 4n` | `−cos x` | `sin x` |
+| `7n ≤ 8a` | `(a − n) / n` | `sin x` | `cos x` |
+
+`x` can be negative. At a quarter turn it is 0, so the vertex is exactly on its axis, and points
+that mirror each other across an axis have equal coordinates up to sign.
+
+**Operations.** The position is reproducible to the last bit. Every value is `f32`, every
+operation rounds on its own, and a multiply and an add are never fused:
+
+1. Compute the numerator and the denominator of the fraction as integers, and divide them as `f32`.
+2. Multiply the quotient by `2π`, rounded to `f32`. This gives `x`.
+3. Take the `f32` sine and cosine of `x`, and pick and negate them by the table. Call the C
+   library's `sinf` and `cosf`, as BMesh does. Another implementation can round some values
+   differently.
+4. Multiply by the radius: `local.x = −r · sin θ_a` and `local.y = r · cos θ_a`.
+5. Apply `matrix` (§2.3). With its columns `m0` to `m3`, each component is
+   `((m0 · local.x + m1 · local.y) + m2 · local.z) + m3`. Keep the terms that are 0, because
+   adding them turns a `−0` into `0`.
+
+Divide before multiplying by `2π`. At radius 1, the circles with 1 to 64, 100, 128, 360 and 1000
+segments have 3668 points. `2π · p / q`, with the product first, gives other bits at 1080 of them,
+and computing `x` in `f64` at 1510. The sine and cosine of `θ_a` itself differ at 3028, by up to
+`6.1e-7`. At two segments a last bit can change a cone's UVs, because the sign of a rounded normal
+picks the centre of each flat face ([`CREATE_CONE.md`](CREATE_CONE.md) §4).
 
 For `n = 8`, seen from `+z` with `+x` to the right, the indices run down the left
 side and back up the right:
@@ -374,8 +398,8 @@ fn create_circle(mesh: &mut Mesh, params: CreateCircleParams) -> Vec<Vertex> {
     let mut ring = Vec::with_capacity(n as usize);
     let mut fan = Vec::new();
     for a in 0..n {
-        let theta = std::f32::consts::TAU * (a as f32) / (n as f32);
-        let local = vec3(-r * theta.sin(), r * theta.cos(), 0.0);
+        let (sin, cos) = sin_cos_of_turn(a, n); // the table of §2.1
+        let local = vec3(-r * sin, r * cos, 0.0);
         let v = mesh.vertex_create(params.matrix.transform_point(local), None);
         if let Some(&prev) = ring.last() {
             // The new vertex is the first end, and no edge is looked up (§3.1).
@@ -615,7 +639,8 @@ same order. The observable contract:
 - **Positions** — each ring vertex at its transformed circle position (§2),
   within the comparison's position quantisation. Because the canonical form
   buckets vertices by position, the `radius`/`matrix` interaction (and the
-  `radius = 0` collapse) is pinned by the position comparison.
+  `radius = 0` collapse) is pinned by the position comparison. The quantisation
+  hides the rule of §2.1, so compare ring positions by their bits as well.
 
 - **Winding** — the cap (when present) wound counter-clockwise in local space
   (`+z` normal, §3). An orientation-sensitive comparison pins this; a mirror
