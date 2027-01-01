@@ -11,19 +11,16 @@ chapters. It is, end to end:
 1. **Duplicate** the input selection ([`DUPLICATE.md`](DUPLICATE.md)) — a
    disjoint, coincident clone, plus the source→clone `vert_map` that the later
    weld needs.
-2. **Reflect** the clone's vertex positions across the mirror plane (negate one
-   coordinate axis in the mirror-space frame). The reflection has negative
-   determinant, so it also **flips the winding** of every cloned face — which is
-   exactly what keeps the reflected normals pointing "outward" instead of
-   inverting.
+2. **Reflect** the clone's vertex positions across the mirror plane, by negating one coordinate
+   in the mirror-space frame. The order of each cloned face's corners stays as it is, so the
+   clone's normal is the opposite of its source's normal reflected (§3).
 3. **Mirror the UVs** of the cloned face loops, if requested (`mirror_u` /
    `mirror_v` / `mirror_udim`) — the one attribute axis mirror flips rather than
    copies verbatim.
 4. **Weld** ([`WELD_VERTS.md`](WELD_VERTS.md)) each cloned **seam** vert onto its
-   original. A clone is a seam vert when its *original* sits within `merge_dist`
-   of the mirror plane. Verts off the plane keep their reflected copy; verts on
-   the plane collapse the copy back onto the original, stitching the two halves
-   into one surface.
+   original. A clone is a seam vert when `geom` names its *original* and that is within
+   `merge_dist` of the world plane `axis = 0` (§4). The other clones keep their reflected
+   positions. The two halves then share the seam.
 
 Because mirror delegates the heavy lifting, **almost everything about the clone
 and the weld is inherited** from those two documents and is not restated here:
@@ -32,7 +29,7 @@ the closure walk and verbatim customdata copy are duplicate's
 collapsed-edge / degenerate-face rules, and the customdata-on-survivor contract
 are weld-verts' ([`WELD_VERTS.md`](WELD_VERTS.md) §3–§6). What *this* document
 adds is the mirror-specific middle: the reflection transform and the winding
-flip it induces, the **seam test** that decides which cloned verts weld (and
+of the clones, the **seam test** that decides which cloned verts weld (and
 which stay separate), the UV-mirror flags, and the element/attribute bookkeeping
 that makes the whole composition land an isomorphic symmetric mesh.
 
@@ -41,7 +38,7 @@ operator: like `symmetrize` (its near-twin, [`§9`](#9-relationship-to-neighbour
 it builds new geometry and then welds, but unlike a dissolve or a delete it
 removes nothing from the original selection — every original vert, edge, and
 face survives; the only removals are the seam-cloned verts that weld back onto
-their originals, and whatever edges/faces collapse as a consequence of that weld.
+their originals, and the cloned edges and faces that the originals replace.
 
 ---
 
@@ -51,7 +48,7 @@ their originals, and whatever edges/faces collapse as a consequence of that weld
 |---|---|---|---|
 | `geom` | mixed element set (verts ∪ edges ∪ faces) | (required) | The selection to mirror. Routed and closure-walked exactly as duplicate's `geom` ([`DUPLICATE.md`](DUPLICATE.md) §1, §3): a face implies its edges and verts, an edge implies its endpoints. The clone is built over this closure. |
 | `matrix` | 4×4 transform | identity | The frame the **reflection** happens in (§3 only). The clone's positions are mapped into this frame, the chosen `axis` coordinate is negated, and the result is mapped back. With the identity matrix the mirror plane is the coordinate plane through the origin perpendicular to `axis` (e.g. `axis = X` ⇒ the `x = 0` plane). A non-identity matrix lets the caller reflect about an arbitrary plane (a shifted / rotated mirror) without moving the mesh first. **Important:** `matrix` affects *only* the reflection — the **seam test (§4) ignores it** and reads each original vert's raw *world* `axis` coordinate. So a shifted/rotated `matrix` reflects across the shifted plane but still welds only verts on the world `axis = 0` plane, generally producing a disconnected reflected copy. See §3 and §4. |
-| `merge_dist` | float | (required) | The seam-weld tolerance. A cloned vert welds onto its original **iff the original's raw *world* `axis` coordinate is within `merge_dist` of zero** (i.e. the original lies on, or within tolerance of, the world `axis = 0` coordinate plane — **not** the `matrix`-shifted reflection plane). `merge_dist = 0` welds only verts *exactly* on that world plane; a larger value pulls near-plane verts into the seam too. See §4. |
+| `merge_dist` | float | (required) | The seam-weld tolerance. A cloned vert welds onto its original **iff `geom` names the original and the original's raw *world* `axis` coordinate is within `merge_dist` of zero** (i.e. the original lies on, or within tolerance of, the world `axis = 0` coordinate plane — **not** the `matrix`-shifted reflection plane). Of the named verts, `merge_dist = 0` welds only those *exactly* on that world plane; a larger value pulls near-plane verts into the seam too. See §4. |
 | `axis` | enum {X, Y, Z} | X | Which coordinate the reflection negates — equivalently, which plane (perpendicular to that axis) the geometry reflects across. The seam test (§4) reads the *same* axis coordinate, but in **world** space rather than the reflection's mirror-space frame. |
 | `mirror_u` | bool | `false` | When set, the cloned face loops' UV `u` coordinate is mirrored (§5). Off ⇒ UVs are copied verbatim onto the clone like any other loop customdata. |
 | `mirror_v` | bool | `false` | Same as `mirror_u` for the UV `v` coordinate. |
@@ -74,10 +71,10 @@ is, or uses, a key of the weld map. Then put each kind in storage order: clones 
 freed slots are not stored in the order they were made. Checking afterwards which handles
 are still live keeps the rebuilt faces, which is wrong.
 
-For example, mirror a strip of two quads whose first edge lies on the plane, with a
-`merge_dist` that catches it. Of the two cloned quads only the outer one is in `geom.out`,
-with its four edges and four vertices. The quad at the seam and its two edges across to the
-seam are in the mesh and not in the list.
+For example, mirror the strip of §2, with its columns at x = 0, 1 and 2, every vertex named and
+`0 <= merge_dist < 1`. Only the column at 0 welds. Of the two cloned quads only the outer one is
+in `geom.out`, with its four edges and four vertices. The quad at the seam and its two edges
+across to the seam are in the mesh and not in the list.
 
 There is no separate "reflected map" output — the source→clone correspondence
 lives inside the duplicate sub-step and is consumed by the weld; only
@@ -87,10 +84,10 @@ lives inside the duplicate sub-step and is consumed by the weld; only
 
 ## 2. The structural picture
 
-Take a strip of two quads lying to one side of the `x = 0` plane, with its left
-edge **on** the plane, mirrored across `axis = X` with `merge_dist` large enough
-to catch the on-plane verts. The `geom` input slot **names the strip's verts**,
-not just the two faces — at minimum the seam verts `0` and `3`, so the seam test
+Take a strip of two quads lying to one side of the `x = 0` plane, with its left edge **on** the
+plane, mirrored across `axis = X`. The other columns are at x = 1 and 2, and
+`0 <= merge_dist < 1`, so only the verts on the plane can weld. The `geom` input slot **names the
+strip's verts**, not just the two faces — at minimum the seam verts `0` and `3`, so the seam test
 (§4) has on-plane verts to weld; in practice you name every vert in `geom` (§8):
 
 ```
@@ -129,11 +126,11 @@ plane):
 
 - **Duplicate** adds a full coincident clone: **+6 V, +7 E, +2 F**.
 - **Reflect** moves the clone's 6 verts to the `−x` side (the 2 on-plane clones
-  stay at `x = 0`, since negating `0` is `0`); winding of the 2 clone faces
-  flips.
+  stay at `x = 0`, since negating `0` is `0`).
 - **Weld** fuses the 2 on-plane clone verts (`0'`, `3'`) back onto their
-  originals (`0`, `3`): **−2 V**, and the clone's seam edge `{0', 3'}` — whose
-  endpoints both land on originals — **collapses and is removed: −1 E**.
+  originals (`0`, `3`): **−2 V**. The cloned edge `{0', 3'}` gets the ends 0 and 3.
+  An edge 0–3 is already there, so weld-verts keeps that one and removes the clone
+  ([`WELD_VERTS.md`](WELD_VERTS.md) §5.1): **−1 E**.
 
 Net delta: **+4 V, +6 E, +2 F**, i.e. 10 V, 13 E, 4 F — a symmetric four-quad
 strip (the original two quads, the reflected two quads, sharing the seam edge).
@@ -142,12 +139,9 @@ The general formula is:
 - **+(closure verts − seam verts) V** — every cloned vert survives except the
   seam clones that weld away.
 - **+(closure edges − seam-internal edges) E** — every cloned edge survives
-  except those whose *both* endpoints welded (the edges lying *within* the seam),
-  which collapse.
-- **+(selected faces) F** — every cloned face survives; a face welds away only in
-  the degenerate case that enough of its corners collapse to drop it below three
-  distinct corners (weld-verts §5.2), which mirror's geometry does not normally
-  produce because a face straddling the plane keeps its off-plane corners.
+  except those with *both* ends welded, which the original edges replace.
+- **+(selected faces − faces with every corner welded) F** — a cloned face with
+  every corner welded is a double of its original and is dropped (§7).
 
 The originals are untouched throughout — mirror is additive on the original
 selection and only *the clone* loses its seam verts to the weld.
@@ -164,7 +158,7 @@ its contrast (weld vs no-weld) is the load-bearing behavioural axis (§7).
 
 ---
 
-## 3. The reflection transform and the winding flip
+## 3. The reflection transform and the winding
 
 The clone is reflected by negating **one coordinate axis in the mirror-space
 frame**:
@@ -187,19 +181,18 @@ fn reflect_clone_positions(clone_verts: &[VertRef], matrix: Mat4, axis: Axis) {
 }
 ```
 
-Two facts about this transform are load-bearing:
+- **The corner order stays.** The reflection moves the vertices, and nothing reverses the cloned
+  faces. A reflection changes the handedness, so the normal computed from a clone's corners is the
+  opposite of its source's normal reflected. Two faces that meet at the welded seam go along their
+  shared edge in the same direction, so their winding is not consistent across it.
 
-- **It is a reflection, not a rotation.** Negating exactly one axis has
-  **determinant −1**. A negative-determinant transform reverses orientation:
-  every cloned face that was wound counter-clockwise (as seen from its normal
-  side) is now wound clockwise *in world space*. This is the **winding flip**,
-  and it is automatic — mirror does not separately re-order any loop cycle; the
-  geometry reflection does it. The result is that the reflected half's faces have
-  their normals pointing **outward** (consistently with the original half) rather
-  than into the surface. If mirror reflected positions but did *not* let the
-  winding flip propagate (e.g. by negating two axes, a determinant +1 rotation,
-  or by re-reversing the loop order to "fix" it), the reflected normals would
-  invert and the two halves would shade as if the copy were inside-out.
+  In the strip of §2 the face `[0, 1, 2, 3]` has the reflected and welded clone `[0, 1', 2', 3]`.
+  Both go from 3 to 0. The strip is flat and perpendicular to the mirror plane, so the source's
+  normal is `+z` and the clone's is `−z`. Mirror a part of a closed surface with its normals
+  outward, and the normals of the clones point inward.
+
+  Symmetrize reverses its clones ([`SYMMETRIZE.md`](SYMMETRIZE.md) §4). To get a consistent surface
+  from mirror, reverse the cloned faces afterwards ([`REVERSE_FACES.md`](REVERSE_FACES.md)).
 
 - **A vert on the mirror-space plane clones onto itself — but that is *not* the
   weld test.** A vert whose mirror-space `axis` coordinate is `0` (exactly on the
@@ -217,22 +210,15 @@ Two facts about this transform are load-bearing:
 
 Each clone keeps the stored normal duplicate copied from its original until
 an outermost run's return refreshes every normal
-([`../BMESH.md`](../BMESH.md) §11.3), so the output normals follow the
-reflected winding. The winding itself is fixed by the reflection and must be
-allowed to stand.
+([`../BMESH.md`](../BMESH.md) §11.3). The refreshed normals are those of the
+reflected faces as described above.
 
-### 3.1 Why the winding flip is observable (and where it isn't)
+### 3.1 Comparing the winding
 
-The winding flip changes each cloned face's **loop-cycle direction**, which is
-an *orientation* property, not an *incidence* property. A topology-only canonical
-comparison ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)) that treats a face
-as an unordered/rotation-and-reflection-invariant vertex ring **cannot see** the
-flip — `[0,1,2,3]` and `[0,3,2,1]` canonicalise identically. The flip *is*
-observable through **face normals** (the reflected half's normals point the
-opposite way from a non-flipped copy) and through any **orientation-sensitive
-attribute** (a loop's "next" direction, tangent-space UVs). So a scaffold that
-wants to pin the winding flip must compare **normals** (or an orientation-bearing
-attribute), not bare topology — see §8.
+The winding of the clones is part of the result ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md),
+on face winding). Compare each face's corners as an oriented cycle, and the normals with their
+sign. An implementation that reverses the clones has the opposite cycle and normal on each of them.
+A comparison of the set of corners, or of normals up to sign, does not show that on a single face.
 
 ### 3.2 A `matrix` without an inverse
 
@@ -334,11 +320,11 @@ The rules baked into this test, each easy to get wrong:
 - **Off-plane verts are simply absent from the map.** A clone whose original is
   farther than `merge_dist` from the plane gets *no* weld entry, so it keeps its
   reflected position and stays a distinct vert — the reflected half's "free"
-  interior. Only the seam verts collapse.
+  interior.
 
 The resulting map is handed to weld-verts unchanged. Everything downstream — the
-collapsed seam edges, any face that would degenerate, the customdata kept on the
-surviving original — is weld-verts' contract ([`WELD_VERTS.md`](WELD_VERTS.md)
+seam edges that replace their clones, a cloned face that doubles its original, the
+customdata kept on the original — is weld-verts' contract ([`WELD_VERTS.md`](WELD_VERTS.md)
 §5), not mirror's. Note the map mirror builds is naturally **flat** (every value
 is an original, never itself a key — originals are never cloned-of-anything), so
 it satisfies the flat-map invariant weld-verts requires
@@ -447,8 +433,8 @@ fn mirror(mesh: &mut Mesh, params: MirrorParams) -> Vec<ElemRef> {
     //    its clone.
     let dup = duplicate(mesh, &params.geom);
 
-    // 2. Reflect the clone's positions across the mirror plane (§3). This
-    //    flips the winding of every clone face (determinant −1).
+    // 2. Reflect the clone's positions across the mirror plane (§3). The
+    //    order of each clone face's corners stays as it is.
     reflect_clone_positions(&dup.geom_out_verts, params.matrix, params.axis);
 
     // 3. Build the seam weld map: weld each clone whose ORIGINAL lies within
@@ -469,9 +455,9 @@ fn mirror(mesh: &mut Mesh, params: MirrorParams) -> Vec<ElemRef> {
                          params.mirror_u, params.mirror_v, params.mirror_udim);
     }
 
-    // 5. Weld the seam (WELD_VERTS.md §3–§6): seam clones collapse onto their
-    //    originals, seam-internal clone edges collapse, customdata of the
-    //    surviving original is kept.
+    // 5. Weld the seam (WELD_VERTS.md §3–§6): the seam clones go, the original
+    //    seam edges replace their clones, and the originals keep their
+    //    customdata.
     //    geom.out is chosen first: only clones that the weld does not touch (§1).
     let geom_out = in_storage_order(without_elements_on(&dup.geom_out, weld_map.keys()));
     weld_verts(mesh, WeldVertsParams { targetmap: weld_map, use_centroid: false });
@@ -490,7 +476,7 @@ The Euler/primitive inventory is entirely borrowed:
 - **Weld-verts** ([`WELD_VERTS.md`](WELD_VERTS.md)) — the seam merge.
 
 Mirror introduces **no Euler operator of its own**. Its entire contribution is
-the reflection transform (with its winding flip), the seam-test predicate that
+the reflection transform, the seam-test predicate that
 builds the weld map, and the UV-mirror pass. A loopmesh implementation reduces to
 composing the existing `duplicate` and `weld_verts`, plus the two
 position/attribute passes between them.
@@ -504,40 +490,47 @@ position/attribute passes between them.
   This is the legitimate "mirror without welding" outcome (§4.1) and the
   lower-bound contrast for the `merge_dist` row.
 
-- **The whole seam edge on the plane.** Both endpoints of a clone edge weld onto
-  their originals, so the clone edge collapses (its endpoints become the same two
-  originals) — handled by weld-verts' collapsed-edge path
-  ([`WELD_VERTS.md`](WELD_VERTS.md) §5.1). The two halves end up sharing the
-  original seam edge.
+- **The whole seam edge on the plane**, with both its vertices named. Both ends of the cloned edge
+  weld, and the original edge replaces it ([`WELD_VERTS.md`](WELD_VERTS.md) §5.1). The two halves
+  share the original seam edge.
 
-- **A face entirely on the plane.** All its corners weld; the clone face
-  rebuilds onto the original corners and coincides with the original face — a
-  duplicate face, which weld-verts adopts (keeps the pre-existing original,
-  drops the rebuilt clone, [`WELD_VERTS.md`](WELD_VERTS.md) §5.3). A flat patch
-  lying *in* the mirror plane therefore mirrors to itself with no net change.
+- **A face entirely on the plane**, with all its vertices named. All the corners of its clone weld,
+  so the clone has the same corners as the face, and weld-verts drops it
+  ([`WELD_VERTS.md`](WELD_VERTS.md) §5.3). The face is there once, at any `merge_dist`, 0 included.
+  Alone, it mirrors to itself: the mesh does not change and `geom.out` is empty. As one face of a
+  closed box, with the opposite face farther than `merge_dist` from the plane, it becomes an inner
+  wall between the two halves, and 8 V / 12 E / 6 F becomes 12 V / 20 E / 11 F. `geom.out` then has
+  the clone of the opposite face with its four edges and four vertices. Symmetrize differs at
+  `dist = 0`, where the clone of such a face stays ([`SYMMETRIZE.md`](SYMMETRIZE.md) §7).
 
-- **A vert exactly at `merge_dist`.** Welds (the `≤` boundary, §4).
+- **A vert exactly at `merge_dist`.** It welds, because the test is `≤` (§4). With
+  `merge_dist = 0.5`, vertices at 0.5 and −0.5 weld and those at the next 32-bit floats beyond do
+  not. With `merge_dist = 0`, vertices at 0 and −0 weld and one at 2⁻²⁰ does not.
 
-- **`merge_dist` larger than the geometry's extent.** Every original is within
-  `merge_dist` of the plane, so **every** clone welds back — the reflected copy
-  collapses entirely onto the original and the net result is the original mesh
-  unchanged (every clone vert/edge/face either welds away or degenerates). This
-  is the upper-bound degenerate case: too large a `merge_dist` erases the mirror.
+- **`merge_dist` past the extent.** When every vertex is named and within `merge_dist` of the plane,
+  every clone welds onto its original. The mesh does not change and `geom.out` is empty. No vertex
+  is moved onto the plane, unlike in symmetrize.
 
-- **Selection straddling the plane.** The verts on the `+` side and the verts on
-  the `−` side both clone and reflect; their clones land on the opposite side.
-  Only the verts *within `merge_dist` of the plane itself* weld. The result is a
-  doubled, overlapping mesh — mirror is intended for one-sided selections, and
-  straddling input produces self-overlapping geometry (not a guarded error, just
-  rarely what a caller wants).
+- **A selection on both sides of the plane.** Both sides are cloned and reflected, and nothing is
+  cut. Only the vertices within `merge_dist` of the plane weld, and the clone of each side lands on
+  the other side. A welded vertex keeps its position, even if it is not exactly on the plane. For
+  example, mirror a strip with columns at x = −2.5, −1.5, 0.125 and 1.5 with `merge_dist = 0.25`.
+  Only the clones of the column at 0.125 weld, and 8 V / 10 E / 3 F becomes 14 V / 19 E / 6 F.
 
-- **Loose / wire / mixed selection.** Routed through duplicate's closure exactly
-  as any other selection ([`DUPLICATE.md`](DUPLICATE.md) §3, §8); a loose vert on
-  the plane welds its clone away, a loose vert off the plane keeps a reflected
-  copy. No special handling beyond what duplicate + weld already give.
+- **Loose vertices and wire edges.** They are handled like the vertices and edges of a face. A wire
+  across the plane is not cut. If both its ends are farther than `merge_dist` from the plane, its
+  whole clone stays. The clone meets the wire at the plane, and overlaps it if the wire is
+  perpendicular to the plane. A wire in the plane is there once if both its ends are named. So is a
+  loose vertex on the plane if it is named, where symmetrize leaves two. A wire with one end on the
+  plane shares that end with its clone if `geom` names it and the other end is farther than
+  `merge_dist`. A loose vertex farther than `merge_dist` gets a reflected copy.
 
-- **Empty selection.** Duplicate does nothing, the weld map is empty, the weld is
-  a no-op. A no-op overall.
+- **Empty `geom`.** Nothing changes but the stored normals, which an outermost run refreshes for the
+  whole mesh ([`../BMESH.md`](../BMESH.md) §11.3). `geom.out` is empty.
+
+- **No seam vertices in `geom`.** With only faces named, or faces and edges, nothing welds, even if
+  they have vertices on the plane (§4). The strip of §2 then becomes 12 V / 14 E / 4 F. With vertex
+  0 named too, only its clone welds: 11 V / 14 E / 4 F.
 
 - **Non-identity `matrix`.** The **reflection** plane is wherever the matrix
   places it (§3), but the **seam test does not follow it** — the seam test always
@@ -558,27 +551,25 @@ position/attribute passes between them.
 
 ## 8. Equivalence and testing
 
-Two mirror implementations are compatible if, for every `(geom, matrix,
-merge_dist, axis, mirror_*)` and input mesh, the post-operator meshes are
-**isomorphic per [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** — the
-originals unchanged, the reflected half added at the mirrored positions, the seam
-verts within `merge_dist` of the **world `axis = 0` plane** (§4) welded onto their
-originals — and `geom.out` lists the same elements in the same order (§1). The observable contract:
+Two mirror implementations are compatible if, for every
+`(geom, matrix, merge_dist, axis, mirror_*)` and input mesh, the post-operator meshes are
+**isomorphic per [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** — the originals unchanged, the
+reflected half added at the mirrored positions, the clones of the verts that `geom` names within
+`merge_dist` of the **world `axis = 0` plane** (§4) welded onto their originals — and `geom.out`
+lists the same elements in the same order (§1). The observable contract:
 
 - **Topology** — original selection intact; one surviving clone per closure vert
-  *off* the seam, the seam clones welded away; clone edges intact except the
-  seam-internal ones that collapsed; one clone face per selected face (modulo
-  degenerate drops).
+  *off* the seam, the seam clones welded away; one clone edge and one clone face
+  per original, except those with every end or corner in the seam, which are there
+  once.
 - **Positions** — each surviving clone vert at the reflection of its source's
   position across the `matrix`-defined mirror plane (§3); each welded seam vert
-  (a vert within `merge_dist` of the **world `axis = 0` plane**, §4) at its
+  (one that `geom` names, within `merge_dist` of the **world `axis = 0` plane**, §4) at its
   original's position (the original survives, §4). Position equality is within the canonical
   quantisation epsilon (the reflection performs arithmetic; the seam coincidence
   is exact).
-- **Winding / normals** — the reflected half's face normals point **opposite** to
-  a non-reflected copy's (§3.1). **This axis is only pinned if the canonical form
-  captures normals** — a topology-only comparison cannot see the flip. Use the
-  normal-capturing canonical form (`from_*_with_normals`) to pin it.
+- **Winding / normals** — each clone keeps its source's corner order, so its normal
+  is the opposite of its source's normal reflected (§3).
 - **UVs** — with `mirror_u` / `mirror_v` set, the cloned loops' UVs are flipped
   (§5); with them clear, the UVs are copied verbatim. **Only pinned if the
   canonical form captures the `Float2` loop layer** (it does) and the
@@ -586,14 +577,13 @@ originals — and `geom.out` lists the same elements in the same order (§1). Th
 
 Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
 
-- **Strip with one edge on the plane, welded.** The headline case (§2): a quad or
-  small grid positioned so one edge lies on the `axis = 0` plane, `merge_dist`
-  large enough to catch the on-plane verts. Pins the duplicate + reflect + seam
-  weld composition and the element-count deltas (seam verts welded, seam edge
-  collapsed). The `seam_strip` fixture (§ below) serves this. **Name the seam
-  verts in `geom`** (in practice, every vert): the seam test ranges over the
-  input vert set, not the duplicate's closure (§4), so a face-only `geom` welds
-  nothing and the pin is meaningless.
+- **Strip with one edge on the plane, welded.** The headline case (§2): a quad or small grid
+  positioned so one edge lies on the `axis = 0` plane, with `merge_dist` at least 0 and below the
+  distance to the next column, which is 1 in `seam_strip`. Pins the duplicate + reflect + seam
+  weld composition and the element-count deltas (seam verts welded, seam edge shared). The
+  `seam_strip` fixture (§ below) serves this. **Name the seam verts in `geom`** (in practice,
+  every vert): the seam test ranges over the input vert set, not the duplicate's closure (§4), so
+  a face-only `geom` welds nothing and the pin is meaningless.
 
 - **`merge_dist` fires vs blocks (contrast).** The same fixture run with a
   `merge_dist` that catches the seam (verts weld, two halves share the seam edge)
@@ -602,20 +592,10 @@ Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
   shell). The contrast that
   makes `merge_dist` observable — a regression ignoring it fails one side.
 
-- **Winding flip via normals (welded multi-face fixture).** Mirror a **welded
-  multi-face** selection (e.g. the `seam_strip`) and compare the
-  **normal-capturing** canonical forms. The fixture must weld so the reflected
-  half's orientation is *fixed relative to the retained originals* — that is what
-  makes the flip observable, because `canonical.rs` reduces each face normal
-  **up to sign** (§8.1). A single mirrored face in isolation canonicalises
-  identically whether or not it flipped (both `+n` and `−n` reduce to the same
-  up-to-sign normal), so a single-face fixture pins **incidence only** and
-  cannot pin the flip — do not scaffold the winding row on an isolated face.
-  With the originals welded in, the reflected half's normals are pinned relative
-  to the un-flipped originals' normals, so a regression that fails to flip the
-  winding lands a face whose normal is wrong *relative to its welded neighbours*
-  and diverges. Pins §3's determinant-−1 winding flip, which a topology-only
-  comparison would miss.
+- **Winding.** Mirror the `seam_strip` and compare oriented faces and signed normals. An
+  implementation that reverses the clones, as symmetrize does, fails. Arms:
+  `mirror_winding_flip_pinned_by_normals_on_welded_strip` and
+  `mirror_winding_sensitive_flip_on_welded_strip`.
 
 - **UV mirror fires vs verbatim (contrast).** A fixture decorated with a per-loop
   UV layer, mirrored with `mirror_u = true` (UVs flipped on the clone) and again
@@ -632,38 +612,28 @@ Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
   copy is a full disjoint shell — pins the §4.1 no-weld path and the doubled
   element counts.
 
+- **The cases of §7.** `op_mirror_edge_cases.rs` has an arm for each of: a face in the plane, a
+  vertex exactly at `merge_dist`, a `merge_dist` past the extent, a selection on both sides, loose
+  and wire input, an empty `geom`, and a `geom` without the seam vertices.
+
 The headline welded-strip case plus the `merge_dist` fires/blocks contrast
 exercise the two structural axes unique to mirror: the seam weld and its
-tolerance. The normals case and the UV case pin the two attribute axes mirror
-flips rather than copies.
+tolerance. The winding and the UV cases cover the other two things that are
+specific to mirror.
 
 ### 8.1 Canonical-form coverage note
 
-The headline topology cases are pinned by the standard topology-only canonical
-form. The two *attribute* axes mirror is special about — winding (via normals)
-and UVs — each need the canonical form to capture them:
-
-- **Winding** needs `CanonicalMesh::from_*_with_normals` **on a welded,
-  multi-face fixture**. The normal axis is reduced **up to sign** in the
-  canonical form, so an *isolated* mirrored face canonicalises identically
-  whether or not it flipped — `+n` and `−n` collapse to the same value, and the
-  single-face "compare normals" pin asserts nothing about the flip. The up-to-
-  sign reduction only distinguishes the flip when the reflected half is **welded
-  to retained, un-flipped originals**: then the reflected faces' orientations
-  are fixed *relative to* the originals they share the seam with, and the whole
-  reflected half flipping consistently against those fixed originals is what the
-  canonical comparison detects. A regression that skips the flip lands reflected
-  faces wound the same way as the originals across the seam, which the welded
-  canonical form catches. A pure-topology scaffold — or a single-face
-  normal-capturing scaffold — pins **incidence only** and must say so.
+- **Winding** is in the canonical form by default: each face is compared as an oriented cycle of
+  corners.
+  `CanonicalMesh::from_*_with_normals` adds the face normals, with their sign. Both use
+  `WindingMode::Sensitive` by default. Only `WindingMode::UpToReflection` ignores the direction of
+  the cycle and the sign of the normal, and it cannot show a wrong winding on a single face.
 - **UVs** need the `Float2` loop-layer capture (`from_*_with_layers`), which the
   canonical form already supports (`canonical.rs`). The fixture must decorate the
   source with the UV layer and the scaffold must pass the layer spec to both
   sides' canonical builders.
 
-A scaffold that decorates a fixture for one of these axes but compares only bare
-topology pins nothing about that axis — confirm the capture before relying on it
-(the project's canonical-coverage rule).
+A test that decorates a fixture with UVs but compares without the layer says nothing about them.
 
 ---
 
@@ -675,7 +645,7 @@ topology pins nothing about that axis — confirm the capture before relying on 
   reflecting the clone and welding its seam.
 
 - **weld-verts** ([`WELD_VERTS.md`](WELD_VERTS.md)) is mirror's merge half:
-  the seam collapse, the collapsed-edge / degenerate-face rules, and the
+  the merge of the seam vertices, the edge and duplicate-face rules, and the
   survivor-customdata contract are all weld-verts'. Mirror's contribution is only
   the *map* (the seam test, §4) it hands weld-verts.
 
@@ -686,16 +656,15 @@ topology pins nothing about that axis — confirm the capture before relying on 
   search). Both feed weld-verts a targetmap. Mirror's seam test is the
   reflection-specific analogue of find-doubles' clustering.
 
-- **symmetrize** is mirror's near-twin: rather than reflecting an arbitrary
-  selection, symmetrize takes the *whole* mesh, **deletes** the geometry on one
-  side of the plane, and mirrors the surviving side onto the deleted side — so it
-  is "delete one half, then mirror the other" where mirror is "reflect the
-  selection and weld". The reflect + seam-weld core is shared; symmetrize adds the
-  half-deletion and a directional ("which side is the source") choice that mirror
-  does not have. Mirror is the simpler building block and should land first.
+- **symmetrize** is mirror's near-twin: rather than reflecting an arbitrary selection, symmetrize
+  takes the *whole* mesh, **deletes** the geometry on one side of the plane, and mirrors the
+  surviving side onto the deleted side — so it is "delete one half, then mirror the other" where
+  mirror is "reflect the selection and weld". The reflect + seam-weld core is shared; symmetrize
+  adds the half-deletion, a directional ("which side is the source") choice and a reverse of the
+  cloned faces, which mirror does not have. Mirror is the simpler building block and should land
+  first.
 
-- **spin** chains duplicate (or extrude) around an axis. Like mirror it leans on
-  duplicate's clone + map, but it *rotates* each copy (a determinant-+1 transform,
-  no winding flip) rather than reflecting, and it can weld the loop closed rather
-  than at a plane. Mirror is the single-reflection special case of the same
-  "clone, transform, optionally weld" family.
+- **spin** chains duplicate (or extrude) around an axis. Like mirror it leans on duplicate's clone +
+  map, but it *rotates* each copy (a determinant-+1 transform, which turns the normals with the
+  faces) rather than reflecting, and it can weld the loop closed rather than at a plane. Mirror is
+  the single-reflection special case of the same "clone, transform, optionally weld" family.

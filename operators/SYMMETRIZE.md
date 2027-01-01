@@ -3,8 +3,8 @@
 This document describes the **symmetrize** operation: BMesh's "make the mesh
 symmetric across a plane by keeping one half and reflecting it onto the other"
 tool. Symmetrize takes the whole input geometry, **cuts** it along a coordinate
-plane through the origin, **discards** the half on the chosen side, then
-**reflects** the surviving half onto the discarded side and **welds** the
+plane through the origin, **keeps** the half that `direction` names and discards the
+other, then **reflects** the kept half onto the discarded side and **welds** the
 reflected copy to the survivor along the cut seam. The result is a mesh that is
 exactly mirror-symmetric about the plane, built entirely from the half that was
 kept.
@@ -12,34 +12,23 @@ kept.
 Symmetrize is a near-twin of [`MIRROR.md`](MIRROR.md), and like mirror it is a
 **thin composition** of operators that already have their own chapters. The two
 differ in one structural step: mirror reflects the *whole* input selection and
-welds the reflection back; symmetrize first **throws away one half**, so the
-output is the kept half plus its reflection — never the original other half.
-Where mirror is additive (every input element survives), symmetrize is
-**destructive on the discarded side**.
+welds the reflection back; symmetrize first removes the other half, as far as it is
+more than `dist` from the plane (§3), so the output is what is left plus its
+reflection. Mirror keeps every input element.
 
 End to end, symmetrize is:
 
-1. **Bisect** the input along the symmetry plane ([`§3`](#3-the-bisect-step)),
-   removing the geometry on the side the `direction` points to and snapping the
-   verts that land *on* the plane exactly onto it. The bisect reports the
-   surviving geometry and, separately, the **cut seam** — the verts and edges
-   lying on the plane.
-2. **Duplicate** the surviving half ([`DUPLICATE.md`](DUPLICATE.md)) — a
-   disjoint, coincident clone, plus the source→clone `vert_map` the later weld
-   needs.
-3. **Reflect** the clone across the plane by negating the plane's axis
-   coordinate ([`§4`](#4-reflect-and-rewind)). This is a determinant-−1
-   transform, so it flips each clone face's winding once; symmetrize then
-   **explicitly reverses** every cloned face, flipping the winding a second
-   time. The net of the two flips returns each cloned face to the **same
-   winding as its source**, so the reflected half is wound consistently with
-   the kept half (this is the **opposite** of mirror, which lets the single
-   reflection flip stand — §4).
-4. **Weld** ([`WELD_VERTS.md`](WELD_VERTS.md)) each clone of a **seam vert** —
-   a vert the bisect placed on the plane — back onto its original. Off-seam
-   clones keep their reflected positions; seam clones collapse onto the
-   survivors, stitching the two halves into one continuous surface across the
-   plane.
+1. **Bisect** the input along the symmetry plane ([§3](#3-the-bisect-step)). `direction` names
+   the half to keep, and the bisect removes the other one. It reports the geometry that is left
+   and, separately, the seam: the vertices and edges that it made on the plane and, with
+   `dist > 0`, the ones that were nearer to it than `dist`.
+2. **Duplicate** the kept half ([`DUPLICATE.md`](DUPLICATE.md)). This gives a separate clone at
+   the same position, and the `vert_map` from each source vertex to its clone.
+3. **Reflect** the clone across the plane by negating the plane's axis coordinate, and then
+   **reverse** each cloned face ([§4](#4-reflect-and-rewind)). The reversed clones are wound
+   consistently with the kept half.
+4. **Weld** ([`WELD_VERTS.md`](WELD_VERTS.md)) the clone of each seam vertex onto its original
+   (§5). The other clones keep their reflected positions. The two halves then share the seam.
 
 Almost everything about the clone and the weld is **inherited** from those
 chapters and not restated here: the closure walk and verbatim customdata copy
@@ -66,7 +55,7 @@ half-removal and the directional choice are symmetrize's own.
 |---|---|---|---|
 | `input` | mixed element set (verts ∪ edges ∪ faces) | (required) | The geometry to symmetrize. In normal use this is the *whole* mesh, since the operator's contract is "make this geometry symmetric". The set is the bisect's `geom`, so each kind has to be named itself: naming a face does not name its edges and vertices ([`BISECT_PLANE.md`](BISECT_PLANE.md) §1). An edge that is not named is not cut, and a vertex that is not named is not discarded. |
 | `direction` | enum (six ±axis directions, §2) | (required) | Which **half is kept** and, equivalently, which axis the reflection negates. One of `−X, −Y, −Z, X, Y, Z` (§2). The plane is always the coordinate plane through the **origin** perpendicular to the chosen axis; `direction` selects both the axis and which side of it is the source the result is built from (the named half is kept; the opposite half is discarded and overwritten by the reflection). |
-| `dist` | float | (required) | The on-plane tolerance handed to the bisect (§3): a vert whose axis coordinate is within `dist` of zero is treated as lying **on** the plane — it is snapped exactly onto the plane and becomes a **seam vert** (welded, not duplicated-and-reflected). It plays the role mirror's `merge_dist` plays, but it is consumed by the **bisect's** on-plane test, not by a separate post-reflect distance test (§5). |
+| `dist` | float | (required) | The on-plane tolerance handed to the bisect (§3): a vert whose axis coordinate is nearer to zero than `dist` is treated as lying **on** the plane — if a named edge ends at it, it is snapped exactly onto the plane and is a **seam vert**, whose clone is welded onto it. It plays the role mirror's `merge_dist` plays, but it is consumed by the **bisect's** on-plane test, not by a separate distance test at the weld (§5). With `dist = 0` no vertex of the input is in the seam, not even one exactly on the plane (§5.1). |
 | `use_shapekey` | bool | `false` | Forwarded to the reflect (scale) step so shape-key positions are transformed alongside the base positions. A shape-key-model convenience with no effect on topology or on the base-mesh seam; a loopmesh consumer without a shape-key model can ignore it. |
 
 The operator emits one output slot:
@@ -121,8 +110,8 @@ Two derived quantities drive the whole operator, both computable from
 - **The plane normal** points in the **positive** axis direction for the three
   *negative-named* directions (`−X, −Y, −Z`, values 0–2) and in the
   **negative** axis direction for the three *positive-named* directions
-  (`X, Y, Z`, values 3–5). The bisect always clears the geometry on the
-  **positive side of this normal** (§3). So for a *negative-named* direction
+  (`X, Y, Z`, values 3–5). The bisect always clears the geometry more than `dist`
+  beyond the plane on the **positive side of this normal** (§3). So for a *negative-named* direction
   the normal is `+axis` and the cleared (discarded) half is the **positive**
   side — leaving the **negative** half as the survivor; for a *positive-named*
   direction the normal is `−axis` and the cleared half is the **negative**
@@ -150,59 +139,72 @@ one half. This is BMesh's plane-bisect primitive
 with the plane passing through the **origin**, the normal fixed by `direction`
 (§2), the on-plane tolerance set to `dist`, and two behaviour flags asserted:
 
-- **Clear the positive side.** Every element strictly on the positive side of
-  the plane normal is removed. With the normal chosen as in §2 this removes
-  exactly the half the `direction` names (§2 table). The negative side survives.
-- **Snap on-plane verts to the centre.** A vert whose axis coordinate is within
-  `dist` of zero is moved to sit **exactly** on the plane (its axis coordinate
-  set to 0). This is what makes the later seam weld exact: every survivor that
-  was near the plane is now precisely on it, so its reflected clone is exactly
-  coincident with it.
+- **Clear the positive side of the normal.** The bisect removes each named vertex that is more
+  than `dist` beyond the plane on that side, with its edges and faces
+  ([`BISECT_PLANE.md`](BISECT_PLANE.md) §4.1). That side is the half that `direction` does not
+  name: for `−X` the normal is `+X`, so the vertices with `x > dist` go and the `x < 0` half
+  stays. A vertex at exactly `dist` on the cleared side is not removed.
+- **Snap the near-plane vertices.** A vertex that a named edge ends at and that is nearer to the
+  plane than `dist` is moved exactly onto it. Its clone is then at the same position, and the
+  weld moves nothing.
 
-The bisect splits any edge or face that **straddles** the plane, inserting new
-verts where the surface crosses `axis = 0`. So a face half on each side is cut
-into the surviving sub-face plus new on-plane verts along the cut; the discarded
-sub-face is then cleared. The surface that survives is therefore a clean
-half-mesh whose boundary along the plane is a chain of on-plane verts. The
-exception is a face with more than two seam corners that the bisect leaves with a
-piece across the plane ([`BISECT_PLANE.md`](BISECT_PLANE.md) §7). The clear
-removes that piece whole, which leaves a gap in the kept half.
+The bisect cuts each named edge whose ends are on opposite sides of the plane, both at least `dist`
+from it. With `dist = 0` an end on the plane counts with the kept side. It splits the faces between
+the cuts, which makes new vertices and edges on the plane. A piece on the cleared side goes if one
+of its corners is a named vertex more than `dist` from the plane. Two kinds of piece differ from a
+clean cut at the plane:
 
-The bisect reports two things symmetrize consumes:
+- A piece on the cleared side whose corners off the plane are all at exactly `dist` stays, because
+  the clear is strict.
+- A face with more than two seam corners can keep a piece that crosses the plane
+  ([`BISECT_PLANE.md`](BISECT_PLANE.md) §7). If that piece has a corner that is cleared, the whole
+  piece goes, which leaves a gap in the kept half.
 
-- **The surviving geometry** — the kept half-mesh (originals on the kept side,
-  plus the new verts/edges produced by cutting straddling elements). This is
-  what gets duplicated (§4) and is part of `geom.out`.
-- **The cut seam** — the set of verts and edges that lie **on** the plane after
-  the cut (both pre-existing on-plane verts snapped by `dist`, and the new verts
-  created where straddling elements were sliced). The seam **verts** are the
-  weld targets (§5).
+Symmetrize uses two things that the bisect reports:
+
+- **The geometry that is left**: the kept half, with the new vertices, edges and faces. This is
+  what §4 duplicates, and it is part of `geom.out`.
+- **The seam**: the vertices and edges made on the plane. With `dist > 0` it also has each
+  vertex nearer to the plane than `dist` that a named edge ends at, and the named edges between
+  two of those. The seam vertices are the targets of the weld (§5). With `dist = 0` a vertex
+  exactly on the plane counts as one on the negative side of the normal, which is the kept side.
+  It stays but is not in the seam ([`BISECT_PLANE.md`](BISECT_PLANE.md) §3).
+
+For example, take a strip of four quads with a column of vertices at each of x = −2, −1, 0, 1 and
+2, and symmetrize it with `direction = −X` and `dist = 0.25`. The column at 0 is the only one
+within `dist`:
 
 ```
-   before (a strip straddling the x = 0 plane; direction = -X keeps x < 0):
+   before: 10 V, five columns, each a vertical edge
 
          x=-2      x=-1      x=0       x=1       x=2
           |         |         |         |         |
-          d ------- c ------- ? ------- b ------- a       the strip crosses the
-          |         |         |         |         |       x = 0 plane; with
-          e ------- f ------- ? ------- g ------- h       direction = -X the
-                              ^                           x > 0 half {a,b,g,h}
-                        plane x = 0                       is discarded.
+          d ------- c ------- s0 ------ b ------- a
+          |         |         |         |         |
+          e ------- f ------- s1 ------ g ------- h
+                              ^
+                        plane x = 0
+          <---- kept half --->|<-- discarded --->
 
-   after bisect (x > 0 cleared, straddling faces cut, on-plane verts snapped):
+   after the bisect: a, b, g and h are removed, and nothing is cut
 
          x=-2      x=-1      x=0
           |         |         |
-          d ------- c ------- s0        s0, s1 are the cut seam verts,
-          |         |         |         created (or snapped) exactly on
-          e ------- f ------- s1        x = 0. The kept half is {d,c,s0 / e,f,s1}.
+          d ------- c ------- s0
+          |         |         |
+          e ------- f ------- s1
                               ^
-                        seam {s0, s1}
+                  seam: s0, s1 and the edge between them
 ```
 
-The seam vert column `{s0, s1}` is the boundary the reflection will be welded
-along. Note that `dist` governs the bisect's on-plane test only; it is not used
-again after the cut.
+Here s0 and s1 are vertices of the input. If the strip has no column at 0, the bisect makes s0
+and s1 by cutting the edges c–b and f–g, and the edge between them by splitting the quad. The
+result has the same form. With `dist = 0` and a column at 0 it does both: it keeps the column,
+cuts the two edges to x = 1 at x = 0, and makes a second pair of vertices at the same positions.
+Only the second pair is in the seam, and a quad of no area joins the two pairs
+([`BISECT_PLANE.md`](BISECT_PLANE.md) §2.1).
+
+`dist` is not used again after the bisect.
 
 ---
 
@@ -227,76 +229,42 @@ fn reflect_clone(clone_verts: &[VertRef], axis: Axis) {
 }
 ```
 
-Two facts about this transform are load-bearing. The first is shared with
-mirror's reflection ([`MIRROR.md`](MIRROR.md) §3); the second is where
-symmetrize **diverges from mirror** and is the most error-prone part of the
-operator:
+The reflection moves the vertices and leaves the order of each face's corners as it is. A face's
+normal follows from both, so after this step the normal of a clone is the opposite of its
+source's normal reflected. Mirror stops here ([`MIRROR.md`](MIRROR.md) §3).
 
-- **It is a reflection (determinant −1), so it reverses face orientation.** A
-  clone face wound counter-clockwise about its normal is, after the position
-  reflection alone, wound clockwise *in world space* — its normal flips. This is
-  exactly the winding flip mirror relies on and lets stand
-  ([`MIRROR.md`](MIRROR.md) §3): mirror reflects positions and **stops there**,
-  so mirror's reflected half ends up wound **opposite** to its source half.
+Symmetrize then reverses each cloned face ([`REVERSE_FACES.md`](REVERSE_FACES.md)). Its corners
+run the other way round, and its normal becomes the reflection of its source's. Two faces that
+meet at the seam then go along their shared edge in opposite directions, as neighbours do in a
+consistently wound mesh. If the kept half is a part of a closed surface with its normals outward,
+the normals of the reflected half are outward too. Higher-order per-corner data, such as
+multi-resolution layers, is not changed by this reverse.
 
-- **Symmetrize then re-reverses the cloned faces, undoing that flip.** After the
-  position reflection, symmetrize runs an explicit **face-reverse** pass over
-  every cloned face, reversing each face's loop cycle. Reversing the loop cycle
-  flips the winding a *second* time, so the net of the two flips — reflect
-  positions (flip once) **and** reverse the loop cycle (flip again) — returns
-  each cloned face to the **same winding as its source**. Symmetrize's reflected
-  half is therefore wound the **same way** as the kept half it was copied from,
-  and the whole symmetric result is **uniformly oriented** (every face wound the
-  same way about a consistent normal direction).
+For example, take the quad `[c, f, s1, s0]` of §3 and write a clone with a prime. The reflection
+leaves `[c', f', s1', s0']`. Reversed and welded, its corners are s0, s1, f' and c' in that order
+around the face. The source goes from s1 to s0, and the clone from s0 to s1. Both have the normal
+`+z` or both have `−z`.
 
-  This is the opposite of mirror: mirror's reflected half is wound *opposite* to
-  its source (one flip), symmetrize's is wound the *same* as its source (two
-  flips, net zero). The reason for the extra reverse is that symmetrize's two
-  halves are meant to form one **consistently-oriented** surface built entirely
-  from the kept half's orientation, whereas mirror's reflection-only flip serves
-  a different end (the reflected normals of a *closed* mirrored selection point
-  outward by virtue of the single flip). A parity implementation **must** apply
-  the explicit reverse; omitting it (leaving mirror's single flip) lands the
-  reflected half wound backwards relative to the survivors across the seam, and
-  applying it twice double-flips back to the wrong state. Higher-order per-loop
-  data (e.g. multi-resolution layers) is deliberately **not** reversed by this
-  pass — only the loop cycle — so that layered attributes are not corrupted.
+A vertex exactly on the plane has its clone at the same position. Whether the clone is welded
+depends on the seam (§5), not on the position.
 
-A vert exactly on the plane (a seam vert, axis coordinate 0) reflects to itself
-(`−0 = 0`): its clone is coincident with the original, which is what lets §5's
-weld fuse them with no position change. Off-seam verts move to the opposite
-side.
+An outermost run refreshes every normal of the mesh on its return
+([`../BMESH.md`](../BMESH.md) §11.3), also when `input` is empty.
 
-Normals are recomputed after the weld (the operator carries a normals-calc
-flag), so a parity implementation recomputes face/vertex normals on the affected
-geometry at the end; the *winding* set by the reflect-and-rewind pass is what
-must stand into that recompute.
+### 4.1 Comparing the winding
 
-### 4.1 Why the winding is observable (and where it isn't)
+The winding of the clones is part of the result ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md),
+on face winding). Compare each face's corners as an oriented cycle, and the normals with their
+sign. If the reverse is left out or done twice, every clone has the opposite cycle and normal. A
+comparison of the set of corners, or of normals up to sign, does not show that on a single face.
 
-Exactly as in mirror ([`MIRROR.md`](MIRROR.md) §3.1): the winding determines
-each cloned face's loop-cycle direction, an *orientation* property a
-topology-only canonical comparison cannot see (a face's vertex ring is compared
-up to rotation and reflection). The winding is observable only through **face
-normals** or an orientation-bearing attribute, and the normal axis is reduced
-**up to sign** in the canonical form. So a scaffold that wants to pin the
-winding must compare normals **on a welded, multi-face result** — where the
-reflected half's orientation is fixed *relative to* the welded-in survivors —
-not on an isolated reflected face (which canonicalises identically whether or
-not it flipped). See §8.1.
-
-> **Note — degenerate seam slivers carry a zero normal.** When the source has a
-> column lying exactly on the cut plane, the weld can leave **zero-area sliver
-> faces** at the seam (a quad whose corners collapse onto the plane). Such a
-> face has no well-defined geometric normal: per
-> [`BMESH.md`](../BMESH.md) §11.1.4 the normal-computation routine stores the
-> **all-zero vector `(0, 0, 0)`** for any face whose unnormalised normal falls
-> below the squared-length threshold `1.0e-35`. It does **not** assign a fixed
-> axis. An implementation that instead normalises the zero vector directly
-> yields `NaN` and diverges from BMesh on exactly these slivers, even though the
-> topology matches. A normal-capturing winding scaffold over a plane-straddling
-> strip therefore pins the zero-area fallback as well as the reflect-and-rewind
-> orientation.
+> **Note — faces of no area have a zero normal.** When the source has a column exactly on the plane
+> and goes on to the discarded side, `dist = 0` leaves faces of no area at the seam (§3). Such a
+> face has no well-defined geometric normal: per [`BMESH.md`](../BMESH.md) §11.1.4 the
+> normal-computation routine stores the **all-zero vector `(0, 0, 0)`** for any face whose
+> unnormalised normal falls below the squared-length threshold `1.0e-35`. It does **not** assign a
+> fixed axis. An implementation that instead normalises the zero vector directly yields `NaN` and
+> diverges from BMesh on exactly these faces, even though the topology matches.
 
 ---
 
@@ -304,12 +272,12 @@ not it flipped). See §8.1.
 
 After the clone is reflected and rewound, symmetrize welds each clone of a
 **seam vert** back onto its original. The crucial difference from mirror: the
-seam verts are **the verts the bisect reported as lying on the plane** (§3) —
+seam verts are **the verts in the seam that the bisect reports** (§3) —
 *not* the result of re-testing every original's distance to the plane.
 
 ```rust
-// Conceptual. Iterate the SEAM VERTS the bisect reported (the verts on the
-// cut plane), and weld each one's clone onto it. No distance test here — the
+// Conceptual. Iterate the SEAM VERTS the bisect reported, and weld each
+// one's clone onto it. No distance test here — the
 // bisect's `dist`-driven on-plane classification already decided membership.
 fn build_seam_weld_map(seam_verts: &[VertRef],
                        vert_map: &Map<VertRef, VertRef>) -> WeldMap {
@@ -323,42 +291,27 @@ fn build_seam_weld_map(seam_verts: &[VertRef],
 }
 ```
 
-The rules baked into this test:
+The rules:
 
-- **The seam set comes from the bisect, not from a post-reflect distance
-  test.** This is the subtlest divergence from mirror. Mirror builds its weld
-  map by measuring every named original's distance to the plane against
-  `merge_dist` ([`MIRROR.md`](MIRROR.md) §4). Symmetrize never re-measures: the
-  bisect already classified, snapped, and reported the on-plane verts using
-  `dist` (§3), so the weld map is built by iterating *that reported seam set*.
-  Equivalently, `dist` is consumed **once**, inside the bisect, not again at
-  weld time. A parity implementation must capture the bisect's seam-vert output
-  and weld over it, rather than re-deriving the seam from coordinates.
+- **The seam is the one that the bisect reports.** Mirror measures the distance of each named
+  original to the plane ([`MIRROR.md`](MIRROR.md) §4). Symmetrize measures nothing after the
+  bisect. A distance test here gives another result for a vertex on the plane with `dist = 0`,
+  and for a loose vertex on the plane with any `dist`: neither is in the seam (§7).
 
 - **A seam vertex that was not duplicated has no clone and is skipped.** This happens
   when `input` does not name the vertex and no edge or face in the bisect's `geom.out`
   uses it, for example because its only named edge went with the clear
   ([`BISECT_PLANE.md`](BISECT_PLANE.md) §1).
 
-- **The weld direction is clone → original.** The map's *key* is the cloned
-  (reflected) seam vert; its *value* is the original survivor. So the
-  **survivor side keeps its position and customdata** and the clone collapses
-  onto it (weld-verts §3, §5.4) — the seam ends up at the survivors' positions,
-  which after the bisect's snap are exactly on the plane.
+- **The clone is welded onto the original.** The key of the map is the clone and the value is the
+  original, which keeps its position and customdata (weld-verts §3, §5.4).
 
-- **Off-seam clones get no entry.** A clone of an interior (off-plane) survivor
-  is absent from the map, so it keeps its reflected position and stays a
-  distinct vert — the reflected half's free interior. Only the seam clones
-  collapse.
+- **A clone of a vertex outside the seam has no entry.** It keeps its reflected position.
 
-The resulting map is handed to weld-verts unchanged. The seam-internal clone
-edges (a clone edge both of whose endpoints are seam verts) collapse onto the
-original seam edges via weld-verts' collapsed-edge path
-([`WELD_VERTS.md`](WELD_VERTS.md) §5.1); any clone face all of whose corners are
-seam verts coincides with an original face and is adopted as a duplicate
-(§5.3 there). The map is naturally **flat** (every value is an original
-survivor, never itself a key — survivors are never cloned-of-anything), so it
-satisfies weld-verts' flat-map invariant for free.
+Weld-verts gets the map unchanged. No value of the map is also a key. A cloned edge with both ends
+in the seam gets the ends of the original edge, so weld-verts removes the clone and keeps the
+original ([`WELD_VERTS.md`](WELD_VERTS.md) §5.1). A cloned face with all its corners in the seam
+gets the corners of its original, and weld-verts keeps only the original (§5.3 there).
 
 Header flags come out as they do for mirror ([`MIRROR.md`](MIRROR.md) §4): the reflected
 half has the kept half's flags except selection, and an original whose clone is welded onto
@@ -367,15 +320,23 @@ it keeps its own. An outermost run then does the selection flush
 
 ### 5.1 `dist = 0` and a closed seam
 
-With `dist = 0` the bisect treats only verts *exactly* on `axis = 0` as on the
-plane. A straddling face is still cut at the plane (the bisect creates exact
-on-plane verts where the surface crosses), so the seam is still well-formed and
-the weld still fuses the halves — symmetrize does **not** degenerate to a
-"disconnected reflected copy" the way mirror does at `merge_dist = 0`, because
-the bisect *constructs* the seam rather than relying on pre-existing verts being
-near the plane. A larger `dist` pulls verts that were merely *near* the plane
-onto it (snapping them), changing which pre-existing verts become seam verts and
-how much of the near-plane geometry is straightened onto the plane.
+With `dist = 0` the seam has only the vertices that the cuts make. A face with corners on both
+sides of the plane is cut there, so the two halves are joined along the cuts. Mirror has no such
+step: with `merge_dist = 0` it joins the halves only at vertices that are already on the plane
+([`MIRROR.md`](MIRROR.md) §4.1).
+
+With `dist = 0` the clone of an input vertex exactly on the plane is not welded (§3). What happens
+around the vertex depends on its neighbours:
+
+- **All on the kept side:** nothing is cut there, and the halves touch without being joined.
+- **Some on the discarded side:** each edge to one of those is cut at the vertex's position. The cut
+  vertex is in the seam, so the halves are joined there, and an edge of no length joins it to the
+  original vertex. A face that is split there leaves a piece of no area if all its corners on the
+  kept side are on the plane, as with a whole column. Otherwise the piece has an area: the triangle
+  (0, 0), (−1, 1), (1, 1) under `−X` leaves (0, 0), its cut vertex at the same position, the cut
+  vertex at (0, 1) and (−1, 1).
+
+Use a small `dist` above 0 for a mesh with vertices on the plane.
 
 ---
 
@@ -388,9 +349,9 @@ fn symmetrize(mesh: &mut Mesh, params: SymmetrizeParams) -> Vec<ElemRef> {
     let mut plane_no = Vec3::ZERO;
     plane_no[axis] = if params.direction.is_negative_named() { 1.0 } else { -1.0 };
 
-    // 1. Bisect along the origin plane; clear the positive-normal side; snap
-    //    on-plane verts (within `dist`) exactly onto the plane (§3). Reports
-    //    the surviving half and the cut seam (on-plane verts/edges).
+    // 1. Bisect along the origin plane, clear the positive side of the normal and
+    //    snap the vertices nearer than `dist` onto the plane (§3). Reports the
+    //    kept half and the seam.
     let bisect = bisect_plane(mesh, BisectParams {
         geom: &params.input,
         plane_co: Vec3::ZERO,
@@ -404,10 +365,8 @@ fn symmetrize(mesh: &mut Mesh, params: SymmetrizeParams) -> Vec<ElemRef> {
     //    source→clone vert_map.
     let dup = duplicate(mesh, &bisect.geom_out);
 
-    // 3. Reflect the clone (negate the axis coordinate), then re-reverse the
-    //    cloned faces. The reflection flips winding once; the reverse flips it
-    //    again, so the clone ends up wound the SAME way as its source — the
-    //    whole result is uniformly oriented (§4), unlike mirror.
+    // 3. Reflect the clone (negate the axis coordinate), then reverse the cloned
+    //    faces, so that they are wound consistently with the kept half (§4).
     reflect_clone(&dup.geom_out_verts, axis);
     reverse_faces(&dup.geom_out_faces);
 
@@ -416,16 +375,16 @@ fn symmetrize(mesh: &mut Mesh, params: SymmetrizeParams) -> Vec<ElemRef> {
     //    re-test: `dist` was already consumed by the bisect.
     let weld_map = build_seam_weld_map(&bisect.seam_verts, &dup.vert_map);
 
-    // 5. Weld the seam (WELD_VERTS.md §3–§6): seam clones collapse onto the
-    //    survivors, seam-internal clone edges collapse, clone faces at
-    //    the seam are rebuilt on the originals.
+    // 5. Weld the seam (WELD_VERTS.md §3–§6): the clones of seam vertices go, the
+    //    original seam edges replace their clones, and clone faces at the seam
+    //    are rebuilt on the originals.
     //    geom.out is chosen first: the bisect's, and only the clones that
     //    the weld does not touch (§1).
     let clones_out = without_elements_on(&dup.geom_out, weld_map.keys());
     weld_verts(mesh, WeldVertsParams { targetmap: weld_map, use_centroid: false });
 
-    // 6. Recompute normals on the affected geometry.
-    recompute_normals(mesh, &affected);
+    // 6. The body computes no normal; an outermost run's return refreshes them
+    //    all (§4).
     in_storage_order(bisect.geom_out + clones_out)
 }
 ```
@@ -435,14 +394,13 @@ The Euler/primitive inventory is entirely borrowed:
 - **Bisect-plane** — the half-cut + clear + on-plane snap + seam report (§3).
 - **Duplicate** ([`DUPLICATE.md`](DUPLICATE.md)) — the clone + `vert_map`.
 - **A per-vertex affine transform** — the reflection (no topology change).
-- **A face-reverse pass** — the explicit winding rewind (no topology change,
-  only loop-cycle direction).
+- **A face-reverse pass** — reverses the corner order of the cloned faces.
 - **Weld-verts** ([`WELD_VERTS.md`](WELD_VERTS.md)) — the seam merge.
 
 Symmetrize introduces **no Euler operator of its own**. Its entire contribution
 is the direction→axis/normal decoding, the bisect-and-clear that produces the
-kept half and the seam, the reflect-and-rewind, and the seam-test predicate that
-turns the bisect's reported seam verts into the weld map. A loopmesh
+kept half and the seam, the reflect-and-rewind, and the weld map, which it builds from
+the seam that the bisect reports. A loopmesh
 implementation reduces to composing the existing `bisect_plane`, `duplicate`,
 a face-reverse, and `weld_verts`, plus the reflect pass.
 
@@ -450,238 +408,141 @@ a face-reverse, and `weld_verts`, plus the reflect pass.
 
 ## 7. Edge cases
 
-- **Mesh entirely on the kept side, no vert on the plane.** With every vert
-  strictly on the kept side and **none on the plane**, the bisect clears nothing
-  and cuts nothing: no edge runs across the plane, so no edge straddles, and the
-  bisect reports an **empty seam**. The clone reflects to the discarded side and,
-  because the seam-weld map is built strictly from the bisect's reported seam set
-  (§5), **welds nothing** — the result is the kept half plus a fully **disjoint**
-  reflected shell. This is the one configuration where symmetrize *can* produce a
-  disconnected copy, and it is the degenerate "nothing to weld" case (contrast
-  §5.1, where a *straddling* mesh always gets a constructed, reported seam that
-  welds).
+`input` names the whole mesh here, except where an item says otherwise. `dist = 0` and `dist > 0`
+are given separately where they differ. `op_symmetrize.rs` and `op_symmetrize_edge_cases.rs` in
+`bmesh-compat-tests` run these cases.
 
-  The **boundary-on-plane exception.** The "empty seam, welds nothing" story
-  above holds only when *no* vert touches the plane. If a boundary vert lies
-  **exactly on** `axis = 0` while the body sits on the kept side, the analysis
-  changes — an edge *does* straddle and the bisect *does* cut. At `dist = 0` an
-  exactly-on-plane vert classifies **Negative** for cut purposes (the asymmetric
-  inclusive-negative band; [`BISECT_PLANE.md`](BISECT_PLANE.md) §3, Regime B),
-  while the body verts (strictly positive) classify Positive. The body edges
-  joining the on-plane column to the first interior column therefore run
-  **Negative↔Positive — they straddle**, so the bisect *cuts* them. The crossing
-  parameter is `t = 0` (the on-plane endpoint is already at the plane;
-  [`BISECT_PLANE.md`](BISECT_PLANE.md) §4), so each cut vert is inserted
-  **coincident** with its original on-plane vert: the bisect **duplicates** the
-  on-plane column and reports those fresh coincident cut verts as a **non-empty**
-  seam. The reflect-and-weld then welds the *clones of the reported cut verts*
-  onto those cut verts — but the **original** on-plane column and its coincident
-  cut copies remain **distinct** (the cut split the column in two), so the net
-  result is **two coincident-but-distinct on-plane columns**: the on-plane column
-  **duplicates** rather than welding to a single shared column. Symmetrize does
-  not fall back to mirror's post-reflect distance re-test that would fuse the
-  coincident columns (§5, §8). This boundary-on-plane case is the **exception**
-  to the empty-seam story: the seam here is non-empty and the bisect did cut —
-  the duplication comes from welding cut-copy clones, not from a missing seam.
+- **Mesh on the kept side, every vertex farther than `dist` from the plane.** Nothing is cut or
+  cleared and the seam is empty. Nothing is welded. The result is the mesh and a separate
+  reflected copy.
 
-- **Mesh entirely on the discarded side.** The bisect clears **everything**;
-  there is no surviving half to duplicate; the result is an empty mesh. (Choosing
-  the wrong `direction` for a one-sided mesh erases it.)
+- **Mesh on the kept side, with vertices on the plane.** The other vertices are farther than
+  `dist` from it.
+  - **`dist = 0`:** the vertices on the plane count as on the kept side (§3). Nothing is cut, the
+    seam is empty and nothing is welded. The result is two separate halves that touch, with each
+    vertex on the plane there twice. For example, the strip with columns at x = 0, 1 and 2, under
+    `direction = X`, goes from 6 V / 7 E / 2 F to 12 V / 14 E / 4 F. Mirror welds this column at
+    `merge_dist = 0` and gives 10 V / 13 E / 4 F.
+  - **`dist > 0`:** the vertices on the plane that a named edge ends at are in the seam, and their
+    clones are welded onto them. The strip becomes 10 V / 13 E / 4 F.
 
-- **Face straddling the plane.** Cut by the bisect into a surviving sub-face
-  (kept side) plus on-plane cut verts; the discarded sub-face is cleared. The
-  cut verts become seam verts and weld their clones — so a straddling face
-  becomes a symmetric pair of faces meeting cleanly along the plane. §3 gives the
-  exception.
+- **Mesh on the discarded side, every vertex farther than `dist` from the plane.** The mesh is
+  empty afterwards, and so is `geom.out`. This holds for loose vertices and wire edges too.
 
-- **Vert exactly on the plane.** Classified on-plane by the bisect (axis
-  coordinate 0 ≤ `dist`), snapped (already there), reported as a seam vert; its
-  clone (also at 0) welds onto it. The two halves share that vert.
+- **Face with corners farther than `dist` from the plane on both sides.** The bisect splits it,
+  and the part on the discarded side goes. The vertices made by the cut are in the seam, so the
+  kept part and its clone share the cut. §3 gives the exception for faces with more than two seam
+  corners.
 
-- **Edge lying in the plane.** Both endpoints are seam verts; the clone edge's
-  endpoints both weld onto originals, so the clone edge collapses
-  ([`WELD_VERTS.md`](WELD_VERTS.md) §5.1) and the halves share the original
-  seam edge.
+- **Vertex exactly on the plane.** With `dist > 0`, if a named edge ends at it, the halves share it.
+  §5.1 has the result with `dist = 0`.
 
-- **Face lying entirely in the plane.** All corners are seam verts; the clone
-  face rebuilds onto the original corners and coincides with the original — a
-  duplicate face, which weld-verts adopts ([`WELD_VERTS.md`](WELD_VERTS.md)
-  §5.3). A flat patch in the plane symmetrizes to itself with no net change.
+- **Edge in the plane.** With `dist > 0` it is in the seam, and the halves share it. The clone is
+  removed (§5). With `dist = 0` the edge and its clone both stay, at the same position, on vertices
+  of their own.
 
-- **`dist` larger than the geometry's extent.** Every vert is within `dist` of
-  the plane, so the bisect snaps the whole kept half onto the plane (flattening
-  it onto `axis = 0`) and every vert is a seam vert. The reflection is then
-  coincident with the (now-flat) survivor and welds entirely away — the result
-  collapses to the flattened half-mesh. The upper-bound degenerate case.
+- **Face in the plane.** The bisect keeps it at any `dist`.
+  - **`dist > 0`:** all its corners are in the seam. Its clone has the same corners as the face, so
+    weld-verts drops the clone ([`WELD_VERTS.md`](WELD_VERTS.md) §5.3), and the face is there once.
+    Alone, a quad stays as it is, 4 V / 4 E / 1 F. As one face of a closed box on the kept side,
+    with the opposite face farther than `dist` from the plane, it becomes an inner wall between the
+    two halves: 8 V / 12 E / 6 F becomes 12 V / 20 E / 11 F.
+  - **`dist = 0`:** its corners are not in the seam, so the clone stays at the same position, wound
+    the other way. Alone, the quad becomes 8 V / 8 E / 2 F. The box becomes two boxes that touch,
+    16 V / 24 E / 12 F.
 
-- **Empty input.** Bisect does nothing, duplicate does nothing, the weld map is
-  empty — a no-op overall.
+- **`dist` past the extent.** When every vertex is nearer to the plane than `dist`, nothing is
+  cleared or cut, on either side. Each vertex that a named edge ends at is snapped onto the plane
+  and is in the seam, so its clone is welded away. If that is every vertex, the result is the whole
+  input flattened onto the plane, with the vertices, edges and faces it had. `geom.out` is then the
+  whole mesh.
 
-- **Loose / wire / mixed input.** Routed through the bisect and duplicate's
-  closure as any other geometry. A loose vert on the kept side reflects to a
-  loose vert on the discarded side. A loose vert on the plane is not welded: the
-  bisect does not classify it, so it is not in the seam
-  ([`BISECT_PLANE.md`](BISECT_PLANE.md) §7). Its clone stays, at the same position.
-  One that is near the plane, within `dist`, is not snapped either, and its clone
-  lands at the mirrored position.
+- **Empty `input`.** Nothing changes but the stored normals, which an outermost run refreshes for
+  the whole mesh ([`../BMESH.md`](../BMESH.md) §11.3). `geom.out` is empty.
+
+- **Wire edge.** Each end is on the plane or farther than `dist` from it. A wire across the plane is
+  cut, and the half on the kept side and its clone share the cut vertex. One on the kept side gets a
+  reflected copy, and one on the discarded side goes. With one or both ends on the plane:
+
+  | Wire | `dist = 0` | `dist > 0` |
+  |---|---|---|
+  | both ends on the plane | the edge and its clone, at the same position | the edge, once |
+  | from the plane to the kept side | the edge and its clone, which do not share the end on the plane | the edge and its clone, which share it |
+  | from the plane to the discarded side | the end on the plane, joined by an edge of no length to the vertex that the cut makes, and a clone of that edge at the same cut vertex | the end on the plane, as a loose vertex, once |
+
+  In the last case with `dist > 0`, the clear takes the edge after the bisect has put its end in the
+  seam. So the clone of that end is welded, unlike that of a vertex that was loose in the input.
+
+- **Loose vertex.** The bisect does not classify a vertex without a named edge, so it is never in
+  the seam and never snapped ([`BISECT_PLANE.md`](BISECT_PLANE.md) §3). One on the kept side, or
+  within `dist` of the plane, stays and gets a clone at the mirrored position. On the plane that is
+  the same position, and the mesh then has two vertices there, whatever `dist` is. One farther than
+  `dist` on the discarded side goes. `symmetrize_does_not_weld_a_loose_vertex` in `op_symmetrize.rs`
+  runs the one near the plane.
 
 ---
 
 ## 8. Equivalence and testing
 
-Two symmetrize implementations are compatible if, for every `(input, direction,
-dist)` and input mesh, the post-operator meshes are **isomorphic per
-[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** — the half on the discarded
-side gone, the kept half retained, the reflected clone added at the mirrored
-positions, the seam verts (the bisect's on-plane set) welded onto their
-survivors — and `geom.out` lists the same elements in the same order (§1). The observable contract:
+Two symmetrize implementations are compatible if, for every `(input, direction, dist)` and input
+mesh, the post-operator meshes are **isomorphic per
+[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** — the discarded half gone as far as it is more
+than `dist` from the plane, the kept half retained, the reflected clone added at the mirrored
+positions, the seam verts that the bisect reports welded onto their survivors — and `geom.out`
+lists the same elements in the same order (§1). The observable contract:
 
-- **Topology** — the kept half (including any new verts/edges/faces from cutting
-  straddling elements) intact; one surviving clone per kept-half vert *off* the
-  seam, the seam clones welded away; clone edges intact except the seam-internal
-  ones that collapsed; one clone face per kept face (modulo degenerate /
-  duplicate drops on the seam).
-- **Positions** — each surviving clone vert at the reflection of its source
-  across the plane (axis coordinate negated); each welded seam vert at its
-  survivor's position (exactly on `axis = 0` after the bisect's snap). Position
-  equality is within the canonical quantisation epsilon.
-- **Symmetry** — the whole result is mirror-symmetric about `axis = 0`: for
-  every vert at `(…, a, …)` there is a vert at `(…, −a, …)` with matching
-  incidence. This is the headline property.
-- **Winding / normals** — the reflected half is wound the **same way** as the
-  kept half it was copied from (the explicit face-reverse undoes the reflection
-  flip, §4), so the whole result is **uniformly oriented** — the opposite of
-  mirror, whose reflected half is wound oppositely. **Only pinned if the
-  canonical form captures normals** on a welded, multi-face result; a
-  topology-only comparison cannot see it (§4.1).
+- **Topology** — the kept half with what the cuts made, and one clone of each of its vertices,
+  edges and faces, except that seam vertices have no clone, and an edge or a face with all its
+  corners in the seam is there once.
+- **Positions** — each clone at the reflection of its source, and each seam vertex exactly on the
+  plane. Positions are equal within the epsilon of the canonical form.
+- **Symmetry** — for each vertex at axis coordinate `a` there is one at `−a`, and for each face its
+  mirror image.
+- **Winding and normals** — each clone is wound so that its normal is the reflection of its
+  source's (§4).
 
 Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
 
-- **Straddling strip, `direction = -X` (keep `x < 0`).** A strip of quads
-  crossing the `x = 0` plane (so the bisect must cut straddling faces and
-  construct a seam): with `direction = -X` the bisect clears the `x > 0` half,
-  keeps the `x < 0` half (§2), reflects it onto `x > 0`, and welds at the
-  constructed seam. Pins the bisect-cut + reflect + seam-weld composition and
-  the symmetry property. The `straddling_strip_x` fixture (§ below) serves this.
-  Scaffold: `symmetrize_direction_neg_x_keeps_negative_half`.
+- **The six directions.** `symmetrize_in_six_directions` runs a sheet of nine quads without a
+  symmetry of its own, cut into unequal parts by each of the three planes, at `dist = 0` and at a
+  `dist` that catches vertices near each plane. The six results are six different meshes at each
+  `dist`. Each is its own mirror image, face by face, with the reflected normals.
 
-- **Direction contrast (`X` keeps `x > 0`).** The same straddling fixture run
-  with `direction = X`, which keeps the **positive** half and reflects it onto
-  `x < 0` (§2) — the mirror image (in source half) of the `direction = -X` run.
-  Because `straddling_strip_x` is not itself symmetric, the two runs produce
-  genuinely different results, so the pair pins that `direction` selects the
-  **kept** side rather than being ignored. A regression that hard-codes one half
-  passes one and fails the other. Scaffold:
-  `symmetrize_direction_x_keeps_positive_half` (which also `assert_ne!`s the two
-  runs to keep the contrast honest).
+- **Strip across the plane, `direction = −X`.** `straddling_strip_x` has columns at x = −2, −1, 0, 1
+  and 2. With `dist = 0` the bisect keeps the column at 0 and cuts at it, so the result has two
+  faces of no area, 14 V / 19 E / 6 F. Arm: `symmetrize_direction_neg_x_keeps_negative_half`.
 
-- **`dist` fires vs zero (contrast).** The `straddling_strip_x_near_plane`
-  fixture puts a *kept-side* column just off the plane (`x = 0.08`) under
-  `direction = X` (keep `x > 0`). With `dist = 0.2` the bisect snaps that column
-  exactly onto the plane (it becomes a seam vert and its reflected clone welds
-  away); with `dist = 0` it stays distinct (clone lands at `x = -0.08`). The
-  element counts and seam membership differ — the contrast that makes `dist`
-  observable (§5.1). Scaffolds: `symmetrize_dist_fires_snaps_near_plane_vert`
-  (which `assert_ne!`s against the zero run) and
+- **Direction contrast.** `symmetrize_direction_x_keeps_positive_half` runs the same strip with
+  `direction = X`. The strip is symmetric, so this gives the same result as `−X`. The contrast
+  needs a separate strip that is not: its columns are at −2, −1, 0, 1 and 3. Keeping the positive
+  half gives a strip from −3 to 3, and keeping the negative half one from −2 to 2.
+
+- **`dist` contrast.** `straddling_strip_x_near_plane` has a column of the kept side at x = 0.08,
+  under `direction = X`. With `dist = 0.2` that column is snapped onto the plane and its clone is
+  welded. With `dist = 0` it stays where it is, and its clone is at x = −0.08. Arms:
+  `symmetrize_dist_fires_snaps_near_plane_vert` and
   `symmetrize_dist_zero_keeps_near_plane_vert_distinct`.
 
-- **Winding via normals (welded multi-face result).** Symmetrize the multi-face
-  `straddling_strip_x` fixture and compare the **normal-capturing** canonical
-  forms. As in mirror (§4.1), the reflected half's orientation is pinned
-  *relative to* the welded-in survivors — but note symmetrize's reflected half
-  is wound the **same** way as the kept half (the explicit reverse undoes the
-  reflection flip, §4), the **opposite** of mirror's reflected half. A
-  regression that omitted the reverse (leaving mirror's single flip) lands the
-  reflected half wound backwards relative to its seam neighbours and diverges.
-  Pins §4's reflect-and-rewind. Scaffold:
-  `symmetrize_winding_pinned_by_normals_on_welded_strip`.
+- **Winding.** `symmetrize_winding_pinned_by_normals_on_welded_strip` and
+  `symmetrize_winding_sensitive_absolute_on_welded_strip` compare oriented faces and signed normals.
+  They fail if the reverse of §4 is left out.
 
-- **Boundary-on-plane strip, body one-sided, `direction = X` (keep `x > 0`),
-  `dist = 0` — the on-plane column duplicates into two distinct columns.** A
-  strip whose left edge lies exactly on `x = 0` and whose body is entirely on
-  `x > 0`, run with `direction = X` (keep `x > 0`, the side the body is on) and
-  `dist = 0`. This is the §7 **boundary-on-plane exception** to the "mesh
-  entirely on the kept side" path, and its behaviour is the **complement** of —
-  not the same as — the straddle-driven snap-and-weld the core scaffold pins. Despite the body being
-  entirely on `x > 0`, the on-plane left column does *not* stay unwelded for the
-  reason "nothing crossed the plane." At `dist = 0` the on-plane left column
-  classifies **Negative** for cut purposes (the asymmetric inclusive-negative
-  band; [`BISECT_PLANE.md`](BISECT_PLANE.md) §3, Regime B) while the body
-  columns classify Positive, so the body edges from the left column to the first
-  interior column run **Negative↔Positive and straddle**. The bisect therefore
-  **does cut** them — at crossing parameter `t = 0`
-  ([`BISECT_PLANE.md`](BISECT_PLANE.md) §4), inserting cut verts **coincident**
-  with the original on-plane verts, splitting the adjacent faces, and inscribing
-  a degenerate zero-width seam between the two coincident columns. This is
-  exactly `bisect_plane`'s own Regime B "pre-existing on-plane column
-  **duplicates** at `dist = 0`" behaviour ([`BISECT_PLANE.md`](BISECT_PLANE.md)
-  §2.1 / §3). The bisect's **reported seam is therefore NON-empty** — it holds
-  the freshly created coincident cut verts.
+- **Column on the plane.** `symmetrize_a_strip_with_a_column_on_the_plane` runs the strips of §3
+  and §7 at `dist = 0` and 0.25. An implementation that welds by distance gives 10 V for the strip
+  of §7 at `dist = 0`, and fails.
 
-  Symmetrize then reflects and welds over that reported seam (§5): the weld map
-  keys the **clones of the reported cut verts** onto those cut verts. But the
-  **original** on-plane column and its coincident **cut copies** remain
-  **distinct** — the cut split the column into two coincident-but-separate
-  columns — so welding the cut copies' clones nets back to **two
-  coincident-but-distinct on-plane columns**, not a single shared one. The
-  on-plane column **duplicates**. For the three-column fixture the **twelve**
-  surviving verts are: the **two coincident-but-distinct on-plane (`x = 0`)
-  columns** — 4 verts, the 2 originals plus the 2 coincident cut copies — and
-  the **reflected body interior** — the surviving kept-half `x = 1` and
-  `x = 2` columns (4 verts) together with their reflected clones at `x = -1`
-  and `x = -2` (4 verts) — 8 verts. (The clones of the cut copies are welded
-  away onto those cut copies and so contribute no surviving verts.) This nets
-  out to two distinct on-plane columns plus the reflected body: 4 + 8 = 12.
-
-  This case is the **sharpest symmetrize-vs-mirror divergence**, but the premise
-  is *cut-and-duplicate*, not *no-cut*. Symmetrize welds only the **dupes of the
-  bisect-reported cut verts** (clone → cut vert), which for a coincident-
-  duplicated column nets back to two distinct columns (**12 V**). Mirror, by
-  contrast, decides its seam by a **post-reflect distance re-test** against
-  `merge_dist` ([`MIRROR.md`](MIRROR.md) §4): that re-test *would* measure the
-  reflected column as zero distance from its original and **fuse the coincident
-  columns into a single shared seam** (**10 V**). Symmetrize performs no such
-  re-test — it keys the weld off the bisect's reported cut set and nothing else
-  (§5), so the coincident columns stay distinct. A parity implementation that
-  "helpfully" falls back to a distance test here (welding the coincident columns
-  the way mirror does, 10 V) **diverges** from BMesh; the on-plane column must
-  duplicate to 12 V. Contrast this with the core straddling scaffold
-  `symmetrize_direction_neg_x_keeps_negative_half` (on `straddling_strip_x`,
-  columns `[-2, -1, 0, 1, 2]`), where a *body* face straddles the plane on both
-  sides: the bisect cuts it, reports the resulting on-plane verts as the seam,
-  and the snap-and-weld fuses the halves — there the two halves *share* the seam.
-  The boundary-on-plane case differs only in that the straddle is the degenerate
-  `t = 0` one, which duplicates the column instead of fusing it.
-
-  > **`dist > 0` is a different case and is not asserted here.** A `dist` large
-  > enough to capture the left column changes the **bisect's** classification:
-  > the column then falls inside the open on-plane band
-  > ([`BISECT_PLANE.md`](BISECT_PLANE.md) §3), so it classifies **OnPlane**, the
-  > spanning edges no longer straddle, and the bisect snaps the column onto the
-  > plane and keeps it **single** (no `t = 0` duplicate) — its clones then weld
-  > onto the snapped originals, fusing to a **single** shared column. That is the
-  > proper contrast to the corrected `dist = 0` cut-and-duplicate result: same
-  > fixture, but the open band swallows the column instead of the inclusive-
-  > negative tie-break splitting it. The verified twelve-vert behaviour above is
-  > the `dist = 0` result; the `dist > 0` single-column behaviour is governed by
-  > §3/§5.1's snap rule and is left for a separate row rather than asserted from
-  > this one.
+- **The other cases of §7.** `op_symmetrize_edge_cases.rs` has an arm for each of: a mesh on the
+  discarded side, a face in the plane, a `dist` past the extent, an empty `input`, and loose and
+  wire input.
 
 ### 8.1 Canonical-form coverage note
 
-The topology and symmetry cases are pinned by the standard topology-only
-canonical form. This includes the **boundary-on-plane, `dist = 0`**
-case (§8): its divergence is a **vert-count / incidence** difference — the
-on-plane column duplicates (via the degenerate `t = 0` cut) rather than welding
-to a single shared column — which the topology-only form sees directly, so no
-normal capture is needed to pin it. The **winding** axis
-(via normals) needs
-`CanonicalMesh::from_*_with_normals` **on a welded, multi-face result** — the
-normal axis is reduced up to sign, so the flip is only distinguishable when the
-reflected half is welded to retained, un-rewound survivors (exactly the §4.1
-argument mirror makes). A pure-topology scaffold pins **incidence and symmetry
-only** and must say so. Symmetrize has **no** UV-flip axis (unlike mirror), so
-there is no UV-mirror coverage to add.
+The canonical form compares each face as an oriented cycle of corners, so it shows a wrong winding
+by itself. `CanonicalMesh::from_*_with_normals` adds the face normals, with their sign. Both use
+`WindingMode::Sensitive` by default. Only `WindingMode::UpToReflection` ignores the direction of the
+cycle and the sign of the normal, and it cannot show a missing reverse on a single face.
+
+Symmetrize copies UVs unchanged, so it has no UV mirroring to cover.
 
 ---
 
@@ -690,19 +551,15 @@ there is no UV-mirror coverage to add.
 - **mirror** ([`MIRROR.md`](MIRROR.md)) is symmetrize's near-twin and the
   simpler building block. Both share the reflect + seam-weld core. The
   differences: mirror reflects the *whole* selection and is purely additive
-  (every input survives), while symmetrize **bisects away one half first** and
-  is destructive on the discarded side; mirror's seam is decided by a
-  post-reflect **distance test** against `merge_dist` (§4 there) while
-  symmetrize's seam is the **bisect's reported on-plane set** decided by `dist`
+  (every input survives), while symmetrize **bisects first** and removes
+  the other half, as far as it is more than `dist` from the plane; mirror's seam is decided by a
+  **distance test** against `merge_dist` (§4 there) while
+  symmetrize's seam is the one that the bisect reports, which depends on `dist`
   (§5 here); mirror takes a `matrix` for arbitrary planes while symmetrize is
   fixed to the origin coordinate planes; mirror offers a **UV-mirror** flip
-  while symmetrize copies UVs verbatim. A subtle but important divergence is the
-  **winding**: mirror lets the reflection's single determinant-−1 flip stand
-  (reflected half wound *opposite* to its source), while symmetrize adds an
-  explicit face-reverse that undoes the flip (reflected half wound the *same* as
-  its source, §4) — so symmetrize's result is uniformly oriented and mirror's is
-  not. Mirror should land first; symmetrize is mirror (minus the matrix/UV
-  extras, plus the rewind) with a bisect-and-direction front-end.
+  while symmetrize copies UVs verbatim; and mirror leaves the corner order of its
+  clones as it is, while symmetrize reverses them, so that the two halves are wound
+  consistently (§4).
 
 - **bisect-plane** is symmetrize's cutting half: the half-clear, the on-plane
   snap, and the seam report (§3) are all the bisect's. Symmetrize differs from a
@@ -713,10 +570,10 @@ there is no UV-mirror coverage to add.
   consumes are all duplicate's.
 
 - **weld-verts** ([`WELD_VERTS.md`](WELD_VERTS.md)) is symmetrize's merge half:
-  the seam collapse, the collapsed-edge / duplicate-face rules, and the
+  the merge of the seam vertices, the edge and duplicate-face rules, and the
   survivor-customdata contract are all weld-verts'. Symmetrize's contribution is
-  only the *map* (the seam test, §5) it hands weld-verts.
+  only the *map* that it hands weld-verts, built from the seam that the bisect reports (§5).
 
-- **spin** chains duplicate around an axis with a determinant-+1 rotation (no
-  winding flip); symmetrize is the single-reflection sibling that additionally
-  cuts one half away. Both lean on duplicate's clone + map.
+- **spin** chains duplicate around an axis with a determinant-+1 rotation, which turns the normals
+  with the faces, so it needs no reverse; symmetrize is the single-reflection sibling that
+  additionally cuts one half away. Both lean on duplicate's clone + map.
