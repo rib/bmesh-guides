@@ -2,20 +2,17 @@
 
 This document describes the **recalculate-face-normals** operation: BMesh's
 "recalculate normals outside" tool (the editor's *Recalculate Outside* /
-*Recalculate Inside* command). Given a set of input faces, it does two things:
+*Recalculate Inside* command). Given a set of input faces, it re-winds them so
+that within each connected piece of the surface every face agrees with its
+neighbours and the piece points **outward**.
 
-1. **Recompute** every input face's cached normal from its current corner
-   positions, so the stored normal agrees with the geometry (§3).
-2. **Re-wind** faces so that, within each connected piece of the surface, every
-   face is wound *consistently* with its neighbours, and the whole piece points
-   **outward** — the "outside" convention (§4, §5).
+For each piece, a geometric **outward test** picks a seed face and says whether to
+flip it (§5). A **flood** from the seed marks every face that has to be flipped to
+agree with it (§4). The marked input faces are then flipped.
 
-The first phase is a pure derived-data refresh — exactly the per-face normal
-computation of [`BMESH.md`](../BMESH.md) §11.1, applied to each named face. The
-second phase is the operator's substance: a per-connected-component
-**flood-fill** that decides, face by face, whether a face must be flipped to
-match its neighbours, seeded by a geometric **outward test** that fixes the
-orientation of the whole component (§5).
+The operator does not recompute any normal before it decides. The outward test
+reads the stored face normals as the caller left them, so a stale one can turn a
+whole piece inward (§3).
 
 Recalculate-face-normals is the global-consistency counterpart to
 [`REVERSE_FACES.md`](REVERSE_FACES.md). Reverse-faces flips exactly the faces you
@@ -34,19 +31,18 @@ agree, pointing out".
 | `faces` | a face element buffer | (required) | The faces to recalculate. The operator restricts its flipping to faces in this set, but it walks connectivity across *all* faces of the mesh to build components and seed the outward test (§4.2). Typically the whole mesh, or a whole connected component. |
 
 The operator emits **no output slot**: the named faces are re-wound in place and
-their cached normals refreshed; there is no new geometry to report.
+there is no new geometry to report.
 
 The operator carries the same two framework type-flags as reverse-faces
 ([`REVERSE_FACES.md`](REVERSE_FACES.md) §1):
 
-- **Normal recomputation.** The operator is tagged so the framework brings
-  derived normals (notably averaged vertex normals) back into agreement after it
-  runs. Within the operator each face whose winding is flipped also has its
-  cached normal refreshed inline (§3.1).
-- **Multires consistency.** The operator disturbs multires (`CD_MDISPS`) loop
-  data when it flips a face, so the framework's multires-consistency machinery
-  runs around it — the same partner handling reverse-faces has. A consumer with
-  no multires model can ignore it.
+- **Normal recomputation.** When the operator returns, every face normal in the
+  mesh and then every vertex normal is recomputed, for named and unnamed elements
+  alike ([`BMESH.md`](../BMESH.md) §11.2). Nothing is recomputed on entry. §3 says
+  what happens when another operator runs this one.
+- **Multires consistency.** The tag itself changes nothing. Each flip remaps the
+  multires (`CD_MDISPS`) grids of the face's loops (§3.1). A consumer with no
+  multires model can ignore both.
 
 ### 1.1 The `inside` variant
 
@@ -55,7 +51,7 @@ The BMOP itself computes only the **outside** orientation. The user-facing
 not a slot on this one:
 
 ```
-recalc_inside(faces) = recalc_outside(faces); reverse_faces(faces)
+recalc_inside(faces) = recalc_outside(faces); reverse_faces(faces, flip_multires = true)
 ```
 
 That is: run recalculate-face-normals to make the component consistent and
@@ -70,57 +66,69 @@ reverse-faces sweep of the same set (§5.4).
 
 ## 2. Two surfaces of "normal"
 
-It is worth separating two things the operator touches, because only one of them
-is observable in a topology-only comparison:
+The operator touches two things:
 
-- The **cached face normal** (`f->no`) — a derived `Vec3` recomputed from corner
-  positions. Phase A (§3) refreshes it for every input face. This is *derived*
-  data; on its own it does not change which vertices a face contains.
-- The **winding** — the cyclic order in which a face's corners are traversed
-  (its loop cycle). Phase B (§4) reverses the winding of the faces it decides are
-  oriented the wrong way. Reversing a winding inverts the implied normal too, so
-  after a flip the cached normal and the winding agree.
+- The **stored face normal**, a derived `Vec3`. The outward test reads it (§3), and
+  the refresh on return replaces it.
+- The **winding**, the cyclic order in which a face's corners are traversed
+  (its loop cycle). The operator reverses the winding of the faces it finds
+  oriented the wrong way, and negates their stored normals with it.
 
-A face that is already wound consistently with its component is **not flipped** —
-its winding is untouched and only its cached normal is refreshed (which, for an
-already-correct face, leaves the normal at the value the recompute produces). So
-the operator's *topological* effect is exactly the set of winding reversals it
-decides on; everything else is derived-data refresh. See §7 for why this makes
-the canonical-form coverage choice load-bearing.
+A face that already agrees with its component keeps its winding. The operator's
+topological effect is exactly the set of faces it flips. §7.1 says how a test
+sees that set.
 
 ---
 
-## 3. Phase A — recompute each face's normal
+## 3. The stored normals
 
-Before any consistency decision can be made, every face needs a *valid* cached
-normal, because the outward seed test (§5.1) reads `f->no`. Phase A computes each
-input face's normal from its corner positions by the recipe of
-[`BMESH.md`](../BMESH.md) §11.1 for its number of corners (a cross product for a
-triangle or a quad, Newell's method above that), including the all-zero fallback
-(§11.1.4 there) for degenerate faces. The face area that weighs the centroid of
-§5.1 is another sum, given in §11.1.3 there.
+The outward test (§5.1) reads the stored normal of the face that owns the corner it
+looks at. It uses the normal for one thing: if the corner's own normal and the
+stored face normal have a negative dot product, the corner's normal is negated.
+Only the sign of that dot product counts.
 
-This phase is independent of winding decisions: it gives each face *a* normal
-consistent with its *current* winding. Whether that winding is the one the
-operator will keep is decided in Phase B. A face the operator later flips (§4.1)
-has its normal inverted again at that point, so the final cached normal always
-agrees with the final winding.
+The normals are read as they are on entry, and no step brings them up to date first:
+
+- **Stale.** If the stored normal at the deciding corner points the other way from
+  the face's current corners, the answer is reversed and the whole component ends
+  up inward. Take a cube wound outward whose deciding face stores the negated
+  normal: all six faces are flipped. The same stale normal on a face whose corners
+  do not decide changes nothing.
+- **Zero or `NaN`.** The dot product is not negative, so the corner's normal is
+  never negated. This matters where the corner turns against its face, as the far
+  corners of a self-crossing quad can: with the quad's current normal the corner's
+  normal is negated, and with a zero one it is not.
+- **Faces outside the input.** Their stored normals are read in the same way,
+  because the test looks at the whole component (§5.3).
+
+A caller that has moved vertices must refresh the face normals before the call to
+get an outward result.
+
+On return every face and vertex normal in the mesh is recomputed
+([`BMESH.md`](../BMESH.md) §11.2), which also covers components with no input face.
+That refresh belongs to the outermost operator. When another operator runs this
+one, nothing is refreshed until the outer one returns, and until then a flipped
+face stores its old normal negated (§3.1). The two operators that do so,
+[holes-fill](HOLES_FILL.md) (§6.3 there) and [edge-net fill](EDGENET_FILL.md)
+(§6.2 there), compute the normals of the caps they pass to it just before they
+run it.
 
 ### 3.1 Flipping a face
 
-When Phase B decides a face is wound the wrong way, it flips it with the same
-per-face winding reversal reverse-faces performs
-([`REVERSE_FACES.md`](REVERSE_FACES.md) §3.1): reverse the loop cycle (swap
+A face that has to be turned is flipped with the same per-face winding reversal
+that reverse-faces performs ([`REVERSE_FACES.md`](REVERSE_FACES.md) §3.1): reverse
+the loop cycle (swap
 `next`/`prev`, reassign each loop's edge to its predecessor's, relink the radial
-cycles of the affected edges) and negate the cached normal. No element is created
-or killed; per-loop customdata stays attached to its loop (§3.1 there). The only
-change is the winding of the flipped faces and the normals that follow.
+cycles of the affected edges) and negate the stored normal. No element is created
+or killed, and per-loop customdata stays attached to its loop (§3.1 there). Multires
+grids, where the mesh has them, are remapped as with `flip_multires` set (§3.3
+there).
 
 ---
 
-## 4. Phase B — consistency flood-fill, component by component
+## 4. The consistency flood, component by component
 
-The heart of the operator. The faces are partitioned into **connected
+The faces are partitioned into **connected
 components**, each component is given a reference orientation that points its
 outermost face outward, and that orientation is propagated across the component
 so every face agrees with its neighbours.
@@ -160,9 +168,7 @@ The flood propagates **only across manifold edges** — edges with exactly two
 incident faces (radial count 2). Three classes of edge stop it:
 
 - **Boundary edges** (radial count 1): one incident face. There is no neighbour
-  to propagate to. A face reachable only across boundary edges is its own island
-  within the component as far as orientation propagation is concerned (but the
-  component still groups it, see below).
+  to propagate to.
 - **Non-manifold edges** (radial count ≥ 3): three or more incident faces. There
   is no unambiguous "the other face" to flip relative to — the radial cycle has
   more than two loops — so the flood does **not** cross such an edge. The faces
@@ -226,25 +232,36 @@ whole component if its seed face points the wrong way.
 
 ### 5.1 The extreme-vertex test
 
-A naive test — "does the seed face's normal point away from the component
-centroid?" — fails on shapes with sharp spikes, where a face on a thin
-protrusion can point back toward the centroid even though the surface is wound
-outward. BMesh uses a more robust **outermost-vertex** test:
+Testing whether a face's normal points away from the centroid fails on shapes with
+sharp spikes, where a face on a thin protrusion can point back toward the centroid
+although the surface is wound outward. BMesh tests the corner farthest from the
+centroid. Every step below is in `f32` and follows the conditions of
+[`BMESH.md`](../BMESH.md) §11.1: no fused multiply-add, `dot` summed in the order
+`x`, `y`, `z`, and `cross` as written there. The two edge directions and the corner
+normal are normalised by §11.1.4 there, and the length tested against `ε` is the one
+that routine returns. `u` is the offset from the centroid multiplied by
+`1 / sqrt(d)`.
 
 1. **Component centroid.** For each face take its edge-length-weighted centre
-   (each corner weighted by the summed length of its two incident edges, see
-   [`BMESH_API.md`](../BMESH_API.md) `BM_face_calc_center_median_weighted`) and
-   its area. With `n` faces in the component:
+   ([`BMESH_API.md`](../BMESH_API.md) `BM_face_calc_center_median_weighted`) and its
+   area. With `n` faces in the component:
 
    ```
    centroid = sum(area_i * centre_i) / (n * sum(area_i))
    ```
 
-   In `f32`, `1/n` is computed once. Each face adds `centre_i * ((1/n) * area_i)`,
-   in the order step 2 visits the faces, and the finished sum is multiplied by the
-   reciprocal `1 / sum(area_i)`. The areas add up in the same order. `area_i` is the
-   sum of [`BMESH.md`](../BMESH.md) §11.1.3 that takes the closing pair last. The
-   test below reads the centroid, so its rounding can decide a tie.
+   The rounding of this sum can decide a tie below, so the arithmetic is part of
+   the result:
+
+   - **Face centre.** From the first loop, add `position * weight`, where `weight`
+     is the length of the edge that leaves the corner plus the length of the one
+     that enters it. Multiply the sum by the reciprocal of the total weight. A
+     total of zero is not divided by.
+   - **Area.** `area_i` is the sum of [`BMESH.md`](../BMESH.md) §11.1.3 that takes
+     the closing pair last.
+   - **Centroid.** Compute `1/n` once. Each face adds `centre_i * ((1/n) * area_i)`,
+     in the order step 2 visits the faces. Multiply the finished sum by the
+     reciprocal `1 / sum(area_i)`. The areas add up in the same order.
 
    The extra factor `1/n` is part of BMesh's result. For a one-face component it
    vanishes. For larger components it pulls the point toward the origin, so the
@@ -254,25 +271,60 @@ outward. BMesh uses a more robust **outermost-vertex** test:
    origin.
 
 2. **Find the outermost loop.** Visit the component's faces in the order the
-   partition collected them (start at the lowest-index face not yet grouped,
-   then pop faces from a depth-first stack; when a face is popped, its unseen
-   manifold neighbours are pushed as its loops are walked from its first loop,
-   §4.2). Within each face, visit its loops from its first loop. For each loop with vertex `v`:
-   - `d` = squared distance from the centroid to `v`. Consider the loop only if
-     `d` is at least the best distance so far. The best distance starts at the
-     float epsilon, so a vertex at the centroid never wins.
-   - `u` = unit direction from the centroid to `v`. Take the unit edge directions
-     from `v` to the next and to the previous loop's vertex; skip the loop if
-     either edge is degenerate.
-   - **Edge score** = the larger of `u · next_dir` and `u · prev_dir`, signed.
-     Continue only if `d` is strictly greater than the best, or the edge score is
-     at least the best edge score.
-   - **Corner normal** = the unit cross product `next_dir × prev_dir`, negated if
-     it disagrees with the face normal; skip the loop if it is degenerate.
-     **Corner score** = `|u · corner_normal|`.
-   - The loop becomes the best if `d` is strictly greater, or its edge score is
-     strictly greater, or its corner score is strictly greater than the best's.
-     Equal scores keep the earlier loop.
+   partition collected them: start at the lowest-index face not yet grouped,
+   then pop faces from a stack. When a face is popped it joins the component, and its
+   manifold neighbours (§4.2) not yet marked are marked and pushed as its loops are
+   walked from its first loop. The start face is marked when it is pushed. The last
+   face pushed comes next. Within each face, visit its loops from its first loop.
+
+   Loops are ranked by distance, then by edge score, then by corner score. The
+   limit `ε` is `2^-23`, about `1.1920929e-7`, in all three places. For each loop
+   with vertex `v`:
+
+   - **Distance.** `d` is the squared distance from the centroid to `v`. Skip the
+     loop unless `d` is at least the best so far. The best starts at `ε`, and a loop
+     with `d` exactly `ε` is still considered.
+   - **Edges.** `u` is the unit direction from the centroid to `v`. Take the unit
+     directions from `v` to the next and to the previous loop's vertex. Skip the
+     loop unless both edges are longer than `ε`. An edge of exactly `ε` is too short.
+   - **Edge score.** The larger of `u · next_dir` and `u · prev_dir`, signed.
+     Continue only if `d` is greater than the best, or the edge score is at least
+     the best edge score.
+   - **Corner normal.** Take the cross product `next_dir × prev_dir` of the two unit
+     directions. Its length is the sine of the corner's angle. Skip the loop unless
+     that length is greater than `ε`, which leaves out a spike whose two edges fold
+     back onto each other, and a straight corner. Normalise it, and negate it if its
+     dot product with the stored face normal is negative (§3).
+   - **Corner score.** `|u · corner_normal|`.
+   - The loop becomes the best if `d` is greater, or its edge score is greater, or
+     its corner score is greater than the best's. A loop that equals the best at all
+     three stages does not replace it, so the first one visited wins. Two equal
+     loops can look in opposite directions, and then the storage order of the faces
+     or the first loop of a face decides how the component ends up.
+
+   A skipped loop leaves the best unchanged, its distance included. The next
+   nearer corner then decides.
+
+   **No loop qualifies.** The component's first face in the partition order is the
+   seed and is not flipped. This happens to:
+
+   - **A very small component.** No corner counts within `sqrt(ε)`, about `3.45e-4`,
+     of the centroid. A cube around the origin with sides of `3.98e-4` keeps an
+     inward winding, and one with sides of `4e-4` is turned outward. The distance is
+     from the centroid of step 1, which the factor `1/n` pulls toward the origin.
+     The smaller cube is therefore turned outward when it is moved to `(1, 0.5, 0.25)`.
+   - **A component whose corners are all degenerate**, such as a lone triangle with
+     its corners on a coordinate axis.
+   - **A component whose centroid is `NaN`.** No distance compares as greater or
+     equal. A `NaN` or infinite coordinate makes the centroid `NaN`. So does a face
+     whose area overflows, which happens once twice the area passes about `1.84e19`,
+     and a face with an edge longer than that. An inward cube around the origin with
+     sides of `3.0e9` is turned outward, and one with sides of `3.1e9` is not.
+
+   Larger finite coordinates on faces of small area can leave the centroid finite or
+   infinite and make `d` infinite. The scores are then zero if the centroid is
+   finite and `NaN` if it is infinite. The first loop visited that has an infinite
+   `d` and passes the two length tests wins, and its face is the seed, unflipped.
 
 3. **Decide the flip.** At the winning loop, compute `u · corner_normal` (signed).
    If it is **strictly negative**, the outermost corner points toward the
@@ -287,24 +339,23 @@ outward. BMesh uses a more robust **outermost-vertex** test:
    - **More than one face, plane not through the origin (`d ≠ 0`).** The test is
      decided by the side of the origin the plane lies on. The component ends
      with its normals pointing **away from the origin side of its plane**,
-     whatever winding the seed started with. A 2×2 grid of quads in the plane
-     `z = 1` ends facing `+z`; the same grid in `z = −1` ends facing `−z`.
+     whatever winding the seed started with, if a loop qualifies and the seed's
+     stored normal is current. A 2×2 grid of quads in the plane `z = 1` ends facing
+     `+z`; the same grid in `z = −1` ends facing `−z`.
    - **Plane through the origin (`d = 0`).** The dot product is zero, the seed is
      not flipped, and the component takes the seed face's current winding. The
      zero is exact when every out-of-plane coordinate is exactly zero, such as a
      grid in `z = 0`.
-   - **One face.** The `d · (n − 1) / n` offset vanishes, so the dot product is
-     zero up to rounding. The face keeps its winding when the zero is exact
-     (plane through the origin, out-of-plane coordinates exactly zero).
+   - **One face with an area.** The `d · (n − 1) / n` offset vanishes, so the dot
+     product is zero up to rounding. The face keeps its winding when the zero is
+     exact (plane through the origin, out-of-plane coordinates exactly zero).
+   - **No area.** The centroid is the origin, and the offset is `d` however many
+     faces there are. The self-crossing quad `(0,0)`, `(1,1)`, `(1,0)`, `(0,1)` alone
+     is flipped in `z = 1` and kept in `z = −1`. Its stored normal is zero, so
+     nothing negates its corner normals.
 
-   Wherever the dot product lands within rounding of zero without being exactly
-   zero, its sign comes from arithmetic order and is not a rule.
-
-The outermost vertex is, by construction, on the convex-hull-ish silhouette of
-the component, so the ray from the centroid through it leaves the surface there —
-which makes "does the corner face away from the centroid?" a reliable proxy for
-"does the surface point outward?", even across spikes (the spike's own faces are
-never the furthest from the centroid in the relevant direction).
+   Where the dot product is zero but for rounding, its sign comes from the order of
+   the arithmetic in steps 1 and 2.
 
 ### 5.2 Seeding the flood from the winning face
 
@@ -319,10 +370,10 @@ out", the whole consistent component ends up outward.
 
 After the flood assigns a flip state to every face in the component, the operator
 flips (§3.1) exactly the faces that are **both** marked-to-flip **and** in the
-input `faces` set. Faces outside the input set are used for connectivity and
-seeding but never re-wound — so naming a sub-region recalculates that region's
-orientation using the surrounding geometry as context without disturbing
-faces you did not name.
+input `faces` set. The order of the flips does not show in the result. Faces
+outside the input set are used for connectivity and seeding but never re-wound —
+so naming a sub-region recalculates that region's orientation using the
+surrounding geometry as context without disturbing faces you did not name.
 
 When the input set is the whole mesh (the common case), this restriction is
 vacuous: every flip the flood decided on is applied.
@@ -333,10 +384,11 @@ For `recalc_inside` (§1.1), after the outside pass has made the component
 consistent and outward, a [`reverse_faces`](REVERSE_FACES.md) sweep over the same
 input set flips every named face once more. The component stays consistent
 (flipping all of it preserves relative orientation, §4 there) and now points
-inward. This is a strict post-composition; the outside algorithm itself is
-unchanged. This reverse-faces sweep runs with `flip_multires` left at its default
-(recalculate-face-normals surfaces no multires control of its own), so the
-multires (`CD_MDISPS`) reversal the flag would request is not applied here.
+inward. The outside pass is unchanged, and reads the stored normals as §3 says.
+
+*Recalculate Inside* runs this sweep with `flip_multires` **set**, not at its default
+of `false`. The flips of the outside pass remap multires grids too (§3.1), so a face
+that both passes flip has its grids remapped twice.
 
 ---
 
@@ -344,11 +396,7 @@ multires (`CD_MDISPS`) reversal the flag would request is not applied here.
 
 ```rust
 fn recalc_face_normals(mesh: &mut Mesh, faces: &FaceSet, inside: bool) {
-    // Phase A: refresh every input face's cached normal from corner positions
-    // (BMESH.md §11.1). Needed so the §5.1 seed test reads valid normals.
-    for f in faces {
-        mesh.face_normal_update(f);
-    }
+    // No normal is refreshed here: §5.1 reads them as they are stored (§3).
 
     // Partition ALL faces into components connected by manifold edges (§4.2).
     let components = mesh.face_components_via_manifold_edges();
@@ -360,7 +408,9 @@ fn recalc_face_normals(mesh: &mut Mesh, faces: &FaceSet, inside: bool) {
         }
 
         // §5.1: outermost-vertex outward test -> (seed_face, seed_is_flipped).
-        let (seed, seed_flip) = outward_seed(mesh, &component);
+        // With no qualifying loop the first face is the seed, unflipped.
+        let (seed, seed_flip) = outward_seed(mesh, &component)
+            .unwrap_or((component[0], false));
 
         // §4.1: flood the flip state across manifold edges from the seed.
         let mut flip_state: Map<Face, bool> = Map::new();
@@ -391,10 +441,11 @@ fn recalc_face_normals(mesh: &mut Mesh, faces: &FaceSet, inside: bool) {
 
     // §5.4: the `inside` variant is recalc-outside then reverse-all.
     if inside {
-        reverse_faces(mesh, faces, /*flip_multires=*/ false);
+        reverse_faces(mesh, faces, /*flip_multires=*/ true);
     }
 
-    recompute_affected_normals(mesh, faces); // framework: refresh vertex normals
+    // The outermost operator refreshes every face and vertex normal (§3).
+    mesh.normals_update_if_outermost();
 }
 ```
 
@@ -405,18 +456,18 @@ component partition, the §5.1 seed test, and the §4.1 flood.
 ### 6.1 Determinism and order
 
 - **Component order** does not affect the result — components are independent.
-- **Flood order within a component** does not affect *which* faces end up
-  flipped: the flip state of a face is a pure function of the parity of
-  inconsistent-edge crossings on the path from the seed, and in a manifold patch
-  every path between two faces crosses the same parity of inconsistent edges, so
-  the assigned flip state is path-independent. (This is why the flood is correct
-  as a simple BFS/DFS with no conflict resolution: a well-formed manifold patch
-  has a consistent global orientation, so the flood can never reach a face by two
-  paths that disagree.)
-- The **seed choice** is geometric (§5.1) and deterministic up to exact ties; ties
-  are broken by the §5.1 secondary keys. Two implementations that compute the
-  same centroid and the same per-loop dot products select the same seed and flip
-  the same faces.
+- **Flood order on a two-sided component** does not affect which faces are flipped.
+  Every path from the seed to a face crosses the same parity of inconsistent edges,
+  so the face gets the same flip state whichever path reaches it first.
+- **Flood order on a one-sided component**, such as a strip with half a twist,
+  decides the result. Two paths to a face can disagree, and the face keeps the state
+  of the one that reaches it first. No winding agrees across every edge, and the
+  flood's order says where the disagreement is left. The order is that of §6: a
+  stack, each face's loops from its first loop, and a face marked when it is pushed.
+  Moving the first loop of the faces can therefore change which ones are flipped.
+- **The seed** depends on the stored normals (§3) and, between equal loops, on the
+  order of the faces and of their loops (§5.1). Implementations that follow the
+  arithmetic of §5.1 select the same seed.
 
 ---
 
@@ -436,35 +487,32 @@ every face. The observable contract:
 - **Customdata** — unchanged in value; per-loop layers stay attached to their
   loops through any flip (§3.1).
 
-### 7.1 Canonical-form coverage note — normals are the whole point
+### 7.1 What the comparison sees
 
-Recalculate-face-normals only ever **reverses windings** (§2). As with
-[`REVERSE_FACES.md`](REVERSE_FACES.md) §6.1, a winding reversal is **invisible to
-a topology-only canonical form**, which normalises each face's vertex ring up to
-rotation *and reflection*. A scaffold that compares only topology pins **nothing**
-about the operator — an implementation that re-winds correctly and one that does
-nothing produce topologically identical results.
+Recalculate-face-normals only reverses windings (§2), so a comparison has to keep
+the direction of each face's loop cycle. The default one does. Every constructor of
+`CanonicalMesh` from a live mesh uses `WindingMode::Sensitive`, which reduces a face
+up to rotation and never up to reflection. The `from_*_with_normals` constructors
+also capture the face normals and compare them signed.
 
-To pin the operator meaningfully the canonical form **must capture face normals**
-(use the `from_*_with_normals` snapshot). And, exactly as in reverse-faces §6.1,
-the normal capture reduces each normal **up to sign**, so the flip is observable
-only **relative to** something the canonical form holds steady:
+- **One isolated face** is enough to see a flip. The triangle `0 → 1 → 2` and its
+  reverse `0 → 2 → 1` are different cycles, and with normals captured their normals
+  are opposite.
+- **On a closed surface** the comparison tells outward from inward, and not only
+  whether the faces agree with each other.
 
-- On a **closed, orientable surface** (e.g. a cube), recalc-outside makes *all*
-  faces point outward. Comparing a mesh that started with **one inverted face**
-  against the same all-outward reference works because the *relative* orientation
-  between the formerly-inverted face and its (un-inverted) neighbours is what the
-  normals capture pins — after recalc they agree; before, they disagreed. The
-  signal is the disagreement-becomes-agreement across shared edges, not any
-  single face's absolute normal.
-- On an **open** patch (two quads, one wound the wrong way), recalc makes the two
-  faces agree across the shared edge. The normal capture sees the two faces go
-  from disagreeing to agreeing.
+The normals add little here. They are derived from the winding and the
+positions, and a harness that refreshes them on both sides before it compares them
+cannot see whether the operator did.
 
-Because both axes are relative, a scaffold should compare the **whole**
-recalculated mesh's normal-capturing canonical form, where the mix of flipped and
-un-flipped faces makes the relative orientation observable — not a single
-isolated face (whose absolute normal is invisible up to sign).
+`WindingMode::UpToReflection` is the explicit other mode, which a mesh reaches through
+`up_to_reflection()`. It reduces each cycle up to rotation and reflection, and each
+normal up to sign. A flipped face then equals the original, and an implementation
+that flips nothing passes.
+
+Neither mode sees which loop is a face's first, or the order in which faces are
+stored. Both are inputs of §5.1 and §6.1, so a test of equal corners or of a one-sided
+surface compares the two meshes slot by slot.
 
 ### 7.2 Strong A/B cases
 
@@ -472,35 +520,38 @@ Building on `bmesh-compat-tests/src/fixtures.rs`:
 
 - **Closed surface with one inverted face (headline).** A cube with exactly one
   face wound inward (`cube_one_face_inverted`). Recalc-outside must flip that one
-  face back so the whole cube is outward; the normal-capturing canonical form
-  pins the corrected relative orientation against the five already-correct faces.
+  face back so the whole cube is outward.
 - **Open inconsistent pair.** Two quads sharing an edge, the second wound the
   wrong way (`two_quads_shared_edge_noncontiguous`). Recalc makes them agree
-  across the shared edge; pinned with normals.
+  across the shared edge.
 - **Already-consistent no-op (contrast).** A consistently-wound cube (`cube`) or
   consistent quad pair (`two_quads_shared_edge`): recalc-outside changes nothing
   observable (the winding is already correct and outward). This contrast confirms
   the headline signal comes from the *correction*, not from any unconditional
   re-winding.
-- **`inside` variant.** Run recalc with `inside = true` on a consistent closed
-  surface: every face flips to point inward, staying consistent. Compared with
-  normals against the outside result, the whole-surface flip is observable
-  relative to a fixed reference only by also recalculating an outside copy and
-  confirming the two are uniformly opposite — or, more directly, by pinning that
-  `inside` of an already-outward cube equals reverse-faces-all of that cube.
+- **`inside` variant.** Run recalc with `inside = true` on a closed surface: every
+  face ends up pointing inward. On an outward cube the result equals reverse-faces
+  over all its faces.
 - **Non-manifold edge blocks propagation.** A mesh with a radial-3 edge: the
   flood does not cross the non-manifold edge (§4.2), so faces on the far side of
   it are not re-oriented relative to the near side. Pins that recalc leaves
   non-manifold joins alone rather than forcing an (impossible) consistent winding
   across them.
+- **Stale normals.** Negate the stored normal of each face of a cube in turn, and
+  name all faces. One of the six turns the whole cube inward.
+- **Limits.** Two flat faces folded over each other, where the farthest corner is on
+  one and the next on the other. The result changes when the side at the farthest
+  corner goes from `ε` to the next `f32` above it.
 
 ---
 
 ## 8. Edge cases
 
-- **Already-consistent, already-outward mesh.** No face is flipped — a
-  topological no-op. Cached normals are refreshed to the same values. The
-  operator is idempotent on such a mesh.
+- **Already-consistent, already-outward mesh.** No face is flipped if the stored
+  normals are current. A stale normal at the outermost corner turns the whole
+  component inward (§3).
+- **Stale normals outside the input.** They are refreshed on return like all others
+  (§3).
 - **Closed vs open surface.** The algorithm is identical; the only difference is
   which edges are manifold. A closed orientable surface has every edge manifold,
   so the flood reaches every face from one seed. An open patch has boundary edges
@@ -515,15 +566,23 @@ Building on `bmesh-compat-tests/src/fixtures.rs`:
 - **Boundary / wire edges.** Boundary edges don't propagate (one face); wire edges
   carry no face. Neither participates in the flood. A face attached to the rest
   only by boundary edges is its own component and is seeded on its own.
-- **Isolated single face.** Forms a one-face component whose centroid is the
-  face's weighted centre. For a planar face the outward test is zero up to
-  rounding; §5.1 step 3 says when it keeps its winding.
-- **Degenerate (zero-area) face.** Its normal is the all-zero fallback
-  ([`BMESH.md`](../BMESH.md) §11.1.4); it contributes zero area to the centroid
-  and a zero corner normal to the seed test, so it neither drags the centroid nor
-  wins the outermost-loop comparison (whose distances must exceed an epsilon).
-  Flipping it (if the flood marks it) leaves its normal at zero.
-- **Empty input.** No faces named — a no-op.
+- **Isolated single face.** Forms a one-face component. If the face has an area, its
+  centroid is the face's weighted centre, and for a planar face the outward test is
+  zero up to rounding. Without an area the centroid is the origin. §5.1 step 3 says
+  when each keeps its winding. A face within about `3.45e-4` of its centroid always
+  keeps it.
+- **Zero-area face.** It adds nothing to either sum of §5.1 step 1, but it counts in
+  `n`, so it still moves the centroid toward the origin. Its stored normal is the
+  all-zero fallback ([`BMESH.md`](../BMESH.md) §11.1.4) once refreshed, and flipping
+  it leaves that at zero. With its corners on a line, its loops are skipped unless
+  rounding opens a corner by more than `ε`. A quad that crosses itself can have zero
+  area and ordinary corners. They take part in the ranking, can win it, and are not
+  negated if the stored normal is zero (§3). Where every face has zero area, the
+  centroid is the origin.
+- **Very small component, degenerate corners, non-finite coordinates.** §5.1 step 2
+  says which loops still count, and what happens when none does.
+- **One-sided surface.** The flood's order decides (§6.1).
+- **Empty input.** No face is flipped. The refresh on return still runs (§3).
 - **`inside` on a mesh whose outside is ambiguous.** The `inside` pass is just
   reverse-all of the outside result (§5.4); whatever orientation outside picks,
   inside is its exact opposite.
@@ -539,10 +598,9 @@ Building on `bmesh-compat-tests/src/fixtures.rs`:
   rather than an explicit input set. The `inside` variant (§1.1, §5.4) is
   literally recalc-outside composed with a reverse-faces sweep.
 
-- **face-normal computation** ([`BMESH.md`](../BMESH.md) §11.1) is Phase A:
-  recalc-normals refreshes each face's cached normal with exactly that
-  computation before deciding any flips, and again (via the inline negate) on each
-  face it flips.
+- **face-normal computation** ([`BMESH.md`](../BMESH.md) §11.1) is what the caller
+  has to have run on moved faces before this operator, and what the refresh on return
+  uses (§3).
 
 - **The connected-component flood** is the same manifold-edge component walk that
   several tools reuse to partition a mesh into orientable patches; here it carries

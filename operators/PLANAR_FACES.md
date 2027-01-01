@@ -146,7 +146,7 @@ fn face_plane_center(f: Face) -> Vec3 {
         acc += position_of(l.vert) * w;
         total_weight += w;
     }
-    if total_weight != 0.0 { acc / total_weight } else { acc }
+    if total_weight != 0.0 { acc * (1.0 / total_weight) } else { acc }
 }
 ```
 

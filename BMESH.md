@@ -1261,8 +1261,8 @@ produces a result that is canonically identical to BMesh's on every mesh the
 parity gate can build, and identical *in topology and all modelled attributes*
 even on a multires-bearing mesh. This mirrors the standing precedent in the
 parity dashboard: recalculate-face-normals is treated as at-parity while
-carrying exactly this caveat — its reverse-sweep would run the multires flip at
-default, but with no displacement-grid model there is nothing to flip and nothing
+carrying exactly this caveat — its reverse sweep runs with the multires flip
+set, but with no displacement-grid model there is nothing to flip and nothing
 the comparison can observe. The same reasoning generalises to every operator that
 composes the resample hook.
 
@@ -2296,6 +2296,7 @@ read the stored normals of their input in the body:
 | `join_triangles` | face | [`operators/JOIN_TRIANGLES.md`](operators/JOIN_TRIANGLES.md) §4.3, §6.3 |
 | `planar_faces` | face | above |
 | `poke` | face | [`operators/POKE.md`](operators/POKE.md) §4.1, §6.1 |
+| `recalc_face_normals` | face, for every face of a component that has an input face | [`operators/RECALC_FACE_NORMALS.md`](operators/RECALC_FACE_NORMALS.md) §3, §5.1 |
 | `solidify` | face | [`operators/SOLIDIFY.md`](operators/SOLIDIFY.md) §4, §5 |
 | `subdivide_edges` (`smooth`, `fractal`) | vertex | [`operators/SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) §9.1.1 |
 | `subdivide_edgering` (`SURFACE`) | face | [`operators/SUBDIVIDE_EDGERING.md`](operators/SUBDIVIDE_EDGERING.md) §6.2.3 |
@@ -2308,7 +2309,7 @@ also reads that face's stored normal, through the projection of §10.1.1.
 `offset_edgeloops` does so through its n-point face split, but its new corners
 coincide with existing ones, so the projection changes the result only if the
 flattened outline touches itself there
-([`operators/OFFSET_EDGELOOPS.md`](operators/OFFSET_EDGELOOPS.md) §7). `recalc_face_normals` reads face normals only after recomputing them.
+([`operators/OFFSET_EDGELOOPS.md`](operators/OFFSET_EDGELOOPS.md) §7).
 
 ---
 

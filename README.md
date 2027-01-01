@@ -778,16 +778,14 @@ its Euler-operator core:
 
 38. **[`RECALC_FACE_NORMALS.md`](operators/RECALC_FACE_NORMALS.md)** — the
     **recalculate-face-normals** operation: BMesh's "Recalculate Outside /
-    Inside" tool. Two phases — (a) recompute every input face's cached normal
-    from its corner positions (the
-    [`BMESH.md`](BMESH.md) §11.1 primitive), and (b) a per-connected-component
-    flood-fill that re-winds faces to a winding consistent across shared
-    **manifold** edges, seeded by a geometric **outermost-vertex outward test**
-    so each component points outward (the "outside" convention). Covers the
+    Inside" tool. A per-connected-component flood re-winds faces to a winding
+    consistent across shared **manifold** edges, seeded by a geometric
+    **outermost-vertex outward test** so each component points outward. Covers the
+    stored normals that the test reads as the caller left them (§3); the
     manifold-only component partition and the one-bit flip-parity propagation
     rule across a shared edge (`neighbour_flip = parent_flip XOR (l.vert ==
-    l_other.vert)`, §4.1); the robust extreme-vertex seed test that fixes each
-    component's outward orientation even across spikes (§5.1); the input-set
+    l_other.vert)`, §4.1); the extreme-vertex seed test, with its ranking, limits and
+    fallback (§5.1); what the flood's order decides on a one-sided surface (§6.1); the input-set
     flip restriction (§5.3); the `inside` variant as recalc-outside composed
     with a [`reverse_faces`](operators/REVERSE_FACES.md) sweep (§1.1, §5.4); and
     the edge-case taxonomy (non-manifold edges that stop the flood, boundary /

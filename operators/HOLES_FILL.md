@@ -832,8 +832,8 @@ there gives two outcomes:
   facing away from the origin side of its plane. The §4.6 corner orders decide
   only which caps get flipped.
 
-A single cap off the origin, or any component whose outward test lands within
-rounding of zero, has no rule for its winding; see §5.1 step 3 there.
+For a single cap off the origin, or any component whose outward test lands within
+rounding of zero, the arithmetic of §5.1 there decides the winding.
 
 ---
 
