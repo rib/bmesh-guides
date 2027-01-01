@@ -32,7 +32,7 @@ These rules decide the result:
 
 | Parameter | Type | Meaning |
 |---|---|---|
-| `verts` | vertex set | The free vertices. A vertex that is not named never moves, but it still takes part in the system (§3.2). |
+| `verts` | vertex list | The free vertices. A vertex that is not named never moves, but it still takes part in the system (§3.2). A vertex listed more than once still has one equation, but each copy adds to its diagonal and right side, changes its scale, and rescales it once more (§5.1). |
 | `lambda_factor` | float | Smoothing strength for interior vertices, through the cotangent weights (§4). `0` takes the smoothing out of their equations. |
 | `lambda_border` | float | Smoothing strength for rim vertices, through the lengths of the rim edges (§6). `0` takes the smoothing out of their equations. |
 | `use_x`, `use_y`, `use_z` | bool | The axes on which results are written (§7.2). The system is always solved for all three. |
@@ -134,7 +134,8 @@ Two rules cover locked vertices:
   are multiplied by the vertex's own sum of weights, where those of a free vertex in the
   region are divided by it.
 
-The full list follows. `x_i` is the input position of `i`. `ring_area`, `weight_sum` and
+The full list follows. Its rows for free vertices are for those listed once (§5.1 has the others).
+`x_i` is the input position of `i`. `ring_area`, `weight_sum` and
 `cot(i, j)` come from §4, `length_sum` and the edge length `L` from §6. A vertex is
 **pinned** if a limit of §4.2 or §6.2 marks it, and a **rim** vertex or an **interior**
 one by §6.1.
@@ -312,7 +313,7 @@ two corners beside it, across the diagonal.
 
 | Vertex `i` | `weight_scale[i]` |
 |---|---|
-| free, interior, has a region face | `-lambda_factor / (4 · weight_sum[i] · ring_area[i])` |
+| free, interior, has a region face, listed once (§5.1 for more) | `-lambda_factor / (4 · weight_sum[i] · ring_area[i])` |
 | locked | `weight_sum[i]` |
 
 The halved cotangents that row `i` lays add up to `weight_sum[i]`, which divides out. So the
@@ -436,6 +437,104 @@ equation has the length terms of §3.2 as well, and it can move with both factor
 > Before the call, a binding has to set the selection flags of the region's faces and of the
 > selected edges, which §6.2 reads, and clear those of all other faces and edges.
 
+### 5.1 A vertex listed more than once
+
+Nothing removes repeats from `verts`. A vertex with `n` copies is visited `n` times when the
+diagonals and right sides are laid, when positions are written, and when the volume is restored.
+Where the copies are in the list does not matter.
+
+**The equation.** Each copy adds the same amounts again to the diagonal and to the right side. The
+off-diagonal terms are laid only once, with a scale that depends on the number of copies. The sums
+are the finished ones: `ring_area` and `weight_sum` over the region (§4.2), and `length_sum` over the
+whole mesh (§6.2).
+
+| Free vertex `i`, listed `n` times | Each copy adds to the diagonal | Each copy adds to the right side | Scale of its off-diagonal terms |
+|---|---|---|---|
+| interior, has a region face, not pinned | `1 + lambda_factor / (4 · ring_area[i])` | `x_i` | the `n`-th value of the `weight_scale` recurrence |
+| rim, has a region face, not pinned | `1 + 2 · lambda_border` | `x_i` | the `n`-th value of the `length_scale` recurrence |
+| pinned | `1` | `x_i` | none, it lays no such terms |
+| no region face, not pinned | `1` | `x_i` | `length_sum[i]` for any `n` |
+
+Each recurrence starts from the sum. The first copy applies the formula to the sum, and each further
+copy applies the same formula to the scale before it:
+
+```
+   interior:   s₀ = weight_sum[i]     sₖ = −lambda_factor / (4 · (sₖ₋₁ · ring_area[i]))
+   rim:        t₀ = length_sum[i]     tₖ = −(2 · lambda_border) / tₖ₋₁
+```
+
+If the product `sₖ₋₁ · ring_area[i]` is zero, `sₖ` is 0. If `tₖ₋₁` is zero, `tₖ` is 0. A scale that is
+0 stays 0 for all further copies.
+
+**Precision.** Compute the scales and the amount for the diagonal in `f32`. Take the product with
+`ring_area` before the factor 4. Accumulate the diagonal and the right side in `f64`, with one addition
+for each copy.
+
+Apart from rounding, the second application undoes the first, so the scale alternates:
+
+| Copies of `i` | `weight_scale[i]`, interior | `length_scale[i]`, rim |
+|---|---|---|
+| 1, 3, 5, … | `-lambda_factor / (4 · weight_sum[i] · ring_area[i])` | `-2 · lambda_border / length_sum[i]` |
+| 2, 4, 6, … | `weight_sum[i]`, or 0 if `lambda_factor` is 0 | `length_sum[i]`, or 0 if `lambda_border` is 0 |
+
+Implement the recurrence and not this table. The table leaves out the `f32` rounding of each step, and
+a product that underflows to zero.
+
+For an interior vertex whose neighbours are all free, let `a = lambda_factor / (4 · ring_area)`,
+and let `m` be the weighted mean of the neighbours after the solve, with weights `cot(i, j)`:
+
+```
+   odd n:    x = (n · x_old + a · m) / (n · (1 + a))
+   even n:   x = (n · x_old − weight_sum² · m) / (n · (1 + a))
+```
+
+With a positive factor, an odd count above 1 weakens the pull toward the neighbours and keeps the
+full diagonal, so the vertex is drawn to the origin. An even count adds a multiple of `−m`. If `m` is
+on the vertex's side of the origin, that pushes the vertex toward the origin and often past it.
+However small the factor, the push stays, and only a factor of exactly 0 removes it. At a corner of a
+cube of quads `weight_sum²` is 36, so such a vertex can end far from its neighbours. The gate of §7.1
+then reverts it and the neighbours at the other ends of the failing edges.
+
+**Pinned vertices and those with no region face** have no recurrence. A free vertex outside the
+region on an unselected one-face edge keeps its raw length terms beside a diagonal of `n`, so the
+terms count for less the more copies there are.
+
+**With locked vertices.** If every vertex is free, the system is solved exactly, and multiplying a
+whole equation by `n` changes nothing. A second copy of a pinned vertex then does nothing in the
+solve. If locked vertices add equations, least squares has to spread an error (§3.2). The error of
+an equation multiplied by `n` counts `n²` times, and its vertex gives way less. In the cube of §3.2,
+with one corner locked and both factors zero, list the neighbour `(1, 1, −1)` twice. It goes to
+`(0.88923, 0.88923, −1.11077)`, where listed once it goes to `(0.66744, 0.66744, −1.33256)`. The
+other two neighbours move further than before.
+
+**The write-back** (§7.2) gives every copy the same value, so a repeat changes nothing there.
+
+**The rescale** (§8) multiplies each enabled coordinate by the scale once for each copy, one `f32`
+product after another. A vertex listed twice is scaled by about `scale²`. This holds for pinned and
+reverted vertices too. Both volumes are measured before the first product, so the
+extra products do not change the scale. The repeats do change it through the solved positions. The
+volume is not restored.
+
+**Example.** Four triangles around a top vertex at `(0.01, −0.005, 0.82)`, with the rim corners at
+`(±1 + 0.01, ±1 − 0.005, 0.02)`. Every vertex is free, `lambda_factor` is 60 and `lambda_border` is
+0. The gate reverts nothing.
+
+| Copies of the top | Solved position | With `preserve_volume` |
+|---|---|---|
+| 1 | `(0.01000, −0.00500, 0.42484)` | `(0.01245, −0.00623, 0.52896)` |
+| 2 | `(−0.21711, 0.10855, −0.02938)` | `(−1.99784, 0.99892, −0.27032)` |
+| 3 | `(0.00671, −0.00335, 0.41825)` | `(0.01315, −0.00657, 0.82000)` |
+| 4 | `(−0.10602, 0.05301, 0.19279)` | `(−0.73063, 0.36532, 1.32858)` |
+
+**Who can pass one.** The editor's tool fills the slot from the selection flags, and a flag holds
+a vertex once. The scripting layer refuses a list that holds a vertex twice: it raises an error
+before the operator runs. An element sequence is copied without that check, and the vertices of a
+face (`face.verts`) come once for each corner. So a face that visits a vertex twice lists it
+twice. A direct caller can pass any list.
+
+The region and the selected edges are flags, so no face or edge can count twice. A binding that
+takes lists sets the same flag again for a repeat.
+
 ---
 
 ## 6. Boundary handling
@@ -513,7 +612,7 @@ vertex had to be unpinned, all four corners would stay at `z = 1`.
 
 | Vertex `i` | `length_scale[i]` |
 |---|---|
-| free, has a region face | `-2 · lambda_border / length_sum[i]`, or 0 if `length_sum[i]` is 0 |
+| free, has a region face, listed once (§5.1 for more) | `-2 · lambda_border / length_sum[i]`, or 0 if `length_sum[i]` is 0 |
 | free, no region face | `length_sum[i]` |
 | locked | `length_sum[i]` |
 
@@ -626,11 +725,7 @@ write_solution();                  // §7.2
 let after = volume() as f32;       // new positions
 if after != 0.0 {
     let scale = (before / after).powf(1.0 / 3.0);
-    for v in free_vertices {
-        if use_x { v.co.x *= scale; }
-        if use_y { v.co.y *= scale; }
-        if use_z { v.co.z *= scale; }
-    }
+    rescale_free_vertices(scale);  // on the enabled axes, see below
 }
 ```
 
@@ -681,10 +776,12 @@ plane. The second row needs parts that cancel. Take two open surfaces of triangl
 opposite winding, and smooth only one. The volume is zero before and not after, and all free vertices
 collapse to the origin.
 
-**What is rescaled.** Every free vertex is, with no exception. Vertices that were pinned, reverted by
+**What is rescaled.** Every free vertex is, with no exception. Each of its coordinates on an enabled
+axis is multiplied by the scale in `f32`, once for each copy of the vertex in `verts` (§5.1). Vertices that were pinned, reverted by
 the gate, or are outside the region or on no face at all are scaled from the positions they have. Locked
 vertices are not. The scale is about the origin and not about the mesh's centre, so a mesh away from the
-origin also shifts. The volume is restored exactly only if every vertex is free and every axis is on.
+origin also shifts. The volume is restored exactly only if every vertex is free
+and listed once, and every axis is on.
 
 ---
 
@@ -700,6 +797,8 @@ origin also shifts. The volume is restored exactly only if every vertex is free 
 | a free vertex on wire edges only, or on none | stays (§5) |
 | a free vertex outside the region, on no unselected one-face edge | stays (§5) |
 | a free vertex outside the region, on an unselected one-face edge | has unscaled length terms and can move (§3.2) |
+| a vertex is listed more than once | its equation, its scale and its rescale change (§5.1) |
+| a region face or a selected edge is listed more than once | the same as once (§5.1) |
 | both factors zero | the unscaled length terms of the row above can still move the vertex whose equation they are in. The equation of a locked vertex can move the free vertices it names, and through them others that share an equation with them (§6.3) |
 | a factor is negative or large | used as given; the gate catches most runaways (§7.1) |
 | an edge with three faces or more | each corner triangle on it counts once, so its weight is larger |
@@ -718,9 +817,9 @@ outside the region with four unselected one-face edges of length 2. Each row of 
 next to a locked vertex can do the same: its cotangents are squared in that vertex's equation (§3.2) and
 again in `Mᵀ M`.
 
-**A very large unscaled term.** The factors scale the terms of a free vertex in the region by its own sums,
-which keeps them moderate. The unscaled terms of §3.2 can be many orders of magnitude larger than the rest
-of `M`, in two ways:
+**A very large unscaled term.** The factors scale the terms of a free vertex in the region that is listed
+an odd number of times by its own sums, which keeps them moderate. The unscaled terms of §3.2 can be many
+orders of magnitude larger than the rest of `M`, in three ways:
 
 - **A very short rim edge**: an unselected one-face edge just over the length limit, which pins nothing. Its
   terms are unscaled in the equation of a free vertex outside the region, or of a locked one. An edge of
@@ -728,6 +827,9 @@ of `M`, in two ways:
 - **A sliver in the region at a locked interior vertex.** The row of that vertex multiplies each weight by
   the weight sum, which squares a large cotangent. Two vertices `0.0128` apart, in faces about 1,000 across,
   gave an entry near `7e14` beside ones from `1` to `30`.
+- **A free vertex in the region listed an even number of times.** Unless the factor is 0, its scale is the
+  raw sum (§5.1), so a sliver or a very short rim edge at it gives terms as large as those of a locked
+  vertex.
 
 In `Mᵀ M` these entries are squared. A solver that exchanges rows to put the largest entry on the diagonal,
 without scaling the system first, can then lose most of its digits. BMesh's solver does this. Its result can
@@ -762,8 +864,8 @@ Compare the positions in two steps, since the rescale of `preserve_volume` enlar
    `1e-4` of the largest input coordinate.
 2. **The rescale.** Run each again with it on. Take the implementation's own result of step 1 and work out
    the scale of §8 from the volumes of the input and of that result. The two results of one implementation
-   differ by that scale on the free vertices and enabled axes, within `1e-5` of the largest coordinate of the
-   rescaled mesh.
+   differ on the free vertices and enabled axes by that scale, applied once for each copy of the vertex
+   (§5.1), within `1e-5` of the largest coordinate of the rescaled mesh.
 
 Locked vertices and coordinates on an axis that is off are the input's in both steps, bit for bit.
 
@@ -807,6 +909,8 @@ Cases that separate the rules:
 | a closed mesh of folded quads, with `preserve_volume` on and off | the volume's triangles (§8) |
 | the same with a stored normal that is not current | the normals that choose them (§8) |
 | an open mesh whose volume changes sign | the size of the sum (§8) |
+| a vertex listed twice and three times, in the interior, on the rim, and pinned beside a locked vertex | §5.1; check that the gate does not revert the vertex |
+| a vertex listed twice, with `preserve_volume` | a product for each copy (§5.1) |
 
 For `preserve_volume`, use a shape without much symmetry. Smoothing a cube or an octahedron scales it
 evenly, and the rescale then takes it straight back.

@@ -65,7 +65,7 @@ two halves that already agree on a plane is left whole.
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
 | `angle_limit` | float (radians) | (caller-supplied) | The maximum fold angle a face may carry before it is split. A diagonal is cut only when the dihedral angle between its two halves' best-fit planes **exceeds** `angle_limit`. Larger values tolerate more bend (fewer cuts); `0` would split at the slightest fold. |
-| `faces` | face set | (required) | The candidate faces. Each face with more than three corners is tested; faces flat enough (or already triangles) are left untouched. |
+| `faces` | face list | (required) | The candidate faces, taken from the last to the first (§3). Each face with more than three corners is tested; faces flat enough (or already triangles) are left untouched. A face can be listed more than once (§3.6). |
 
 That is the entire input surface. As with the other automatic family members,
 note what is **absent** by contrast with [`CONNECT_VERTS.md`](CONNECT_VERTS.md):
@@ -163,6 +163,7 @@ fn connect_verts_nonplanar(mesh: &mut Mesh, faces: &[FaceRef], angle_limit: f32)
     let mut stack: Vec<FaceRef> = faces.iter()
         .copied()
         .filter(|&f| face_len(mesh, f) > 3) // triangles never split (§3.5)
+        // repeats stay in (§3.6)
         .collect();
 
     while let Some(f) = stack.pop() {
@@ -413,6 +414,36 @@ larger face that is already flat within tolerance passes the length gate but
 fails the commit condition (§3.4): its best diagonal's fold does not exceed the
 limit, so no cut is made and it becomes a leaf. Both are strict no-ops.
 
+### 3.6 A face listed more than once
+
+Nothing removes repeats from `faces`, and each copy goes on the stack. The stack is popped from
+the end, so **the last copy decides when the face is cut**. The result is that of the list with
+only the last copy of each face.
+
+By the time an earlier copy is popped, the face and all its pieces have been processed down to
+leaves. The piece that kept the face's handle is a triangle, or was tested and left whole. The
+test reads only the piece's corners and its stored normal, and neither has changed since, so the
+second test also leaves it whole. Cuts in other faces do not affect it.
+
+Take two folded faces `A` and `B`:
+
+| List | Cut first | Same as |
+|---|---|---|
+| `[A, B]` | `B` | |
+| `[A, B, A]` | `A` | `[B, A]` |
+| `[A, A, B]` | `B` | `[A, B]` |
+| `[A, A]` | `A` | `[A]` |
+
+`[A, B]` and `[A, B, A]` leave the same pieces, but the new edges and faces are stored in another
+order. `edges.out` and `faces.out` list each element once however often its face is named. If `A`
+is flat, no copy of it does anything.
+
+Keeping only the first copy of each face is wrong: it turns `[A, B, A]` into `[A, B]`.
+
+**Who can pass one.** Not the editor's tool, which fills the slot from selection flags, nor a
+script that passes a list. A script that passes an element sequence can, and so can a direct caller
+([`REVERSE_FACES.md`](REVERSE_FACES.md) §5.1).
+
 ---
 
 ## 4. Customdata behaviour
@@ -529,8 +560,7 @@ identical; only the tolerance differs, so a regression that ignored
 
 ## 6. Equivalence and testing
 
-Two connect-verts-nonplanar implementations are compatible if, for every input
-face set, `angle_limit`, and input mesh, the post-operator meshes are
+Two connect-verts-nonplanar implementations are compatible if, for every input face list, `angle_limit`, and input mesh, the post-operator meshes are
 **isomorphic per [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
 
 - **The exact cut set.** Because the operator *chooses* its diagonals, two
@@ -587,6 +617,9 @@ Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
 
 - **Mixed input set** (a folded n-gon plus a flat n-gon in one call) → confirms
   each face is gated independently by its own planarity.
+
+- **A repeated face.** `[A, B, A]` for two folded faces, compared by slot with `[B, A]` and
+  `[A, B]` (§3.6).
 
 ---
 

@@ -28,7 +28,7 @@ agree, pointing out".
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `faces` | a face element buffer | (required) | The faces to recalculate. The operator restricts its flipping to faces in this set, but it walks connectivity across *all* faces of the mesh to build components and seed the outward test (§4.2). Typically the whole mesh, or a whole connected component. |
+| `faces` | a face element buffer | (required) | The faces to recalculate. The operator restricts its flipping to faces in this set, but it walks connectivity across *all* faces of the mesh to build components and seed the outward test (§4.2). Typically the whole mesh, or a whole connected component. A face listed twice counts once here, but not in the `inside` variant (§5.5). |
 
 The operator emits **no output slot**: the named faces are re-wound in place and
 there is no new geometry to report.
@@ -382,20 +382,45 @@ vacuous: every flip the flood decided on is applied.
 
 For `recalc_inside` (§1.1), after the outside pass has made the component
 consistent and outward, a [`reverse_faces`](REVERSE_FACES.md) sweep over the same
-input set flips every named face once more. The component stays consistent
-(flipping all of it preserves relative orientation, §4 there) and now points
-inward. The outside pass is unchanged, and reads the stored normals as §3 says.
+input set flips every named face once more. If each face is listed once, the
+component stays consistent (flipping all of it preserves relative orientation, §4
+there) and now points inward. The outside pass is unchanged, and reads the stored normals as §3 says.
 
 *Recalculate Inside* runs this sweep with `flip_multires` **set**, not at its default
 of `false`. The flips of the outside pass remap multires grids too (§3.1), so a face
 that both passes flip has its grids remapped twice.
+
+### 5.5 A face listed more than once
+
+The two passes treat a repeat differently:
+
+- **The outside pass ignores it.** The pass only asks whether a face is in the input (§5.3), so
+  a marked face is flipped once however often it is listed.
+- **The `inside` sweep flips the face once for each copy**
+  ([`REVERSE_FACES.md`](REVERSE_FACES.md) §5.1). A face listed twice is left as the outside pass
+  wound it, and points outward among neighbours that point inward. A face listed three times
+  ends up inward like the rest.
+
+Take an outward cube with every face listed and one of them twice. `inside` turns the other five
+inward and leaves that one. If that face starts inward instead, the outside pass turns it
+outward, the sweep flips it twice, and it again ends up outward. The place of the copies in the
+list does not matter.
+
+The refresh on return computes normals from the final windings. At the corners of the cube's odd
+face, the vertex normals average two inward faces and an outward one.
+
+**Who can pass one.** Not the editor's tool, which fills the slot from selection flags, nor a
+script that passes a list. A script that passes an element sequence can, and so can a direct caller
+([`REVERSE_FACES.md`](REVERSE_FACES.md) §5.1).
+A script composes `inside` from the two operators itself. Only the repeats in the list it gives to
+`reverse_faces` have an effect.
 
 ---
 
 ## 6. Algorithm, end to end
 
 ```rust
-fn recalc_face_normals(mesh: &mut Mesh, faces: &FaceSet, inside: bool) {
+fn recalc_face_normals(mesh: &mut Mesh, faces: &[Face], inside: bool) {
     // No normal is refreshed here: §5.1 reads them as they are stored (§3).
 
     // Partition ALL faces into components connected by manifold edges (§4.2).
@@ -439,7 +464,8 @@ fn recalc_face_normals(mesh: &mut Mesh, faces: &FaceSet, inside: bool) {
         }
     }
 
-    // §5.4: the `inside` variant is recalc-outside then reverse-all.
+    // §5.4: the `inside` variant is recalc-outside then reverse-all, once for each
+    // entry of `faces`, repeats included (§5.5).
     if inside {
         reverse_faces(mesh, faces, /*flip_multires=*/ true);
     }
@@ -483,7 +509,7 @@ every face. The observable contract:
   topological effect is the set of winding reversals it decides on.
 - **Winding / normals** — every face in a recalculated component ends up wound
   consistently with its neighbours and (for `inside = false`) pointing outward;
-  for `inside = true`, consistently inward. This is the headline property.
+  for `inside = true`, consistently inward if each face is listed once (§5.5). This is the headline property.
 - **Customdata** — unchanged in value; per-loop layers stay attached to their
   loops through any flip (§3.1).
 
@@ -585,7 +611,9 @@ Building on `bmesh-compat-tests/src/fixtures.rs`:
 - **Empty input.** No face is flipped. The refresh on return still runs (§3).
 - **`inside` on a mesh whose outside is ambiguous.** The `inside` pass is just
   reverse-all of the outside result (§5.4); whatever orientation outside picks,
-  inside is its exact opposite.
+  inside is its exact opposite if each face is listed once.
+- **A face listed more than once.** No effect on the outside pass. With `inside`, an even
+  number of copies leaves the face outward (§5.5).
 
 ---
 

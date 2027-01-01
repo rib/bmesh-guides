@@ -32,7 +32,7 @@ reference.
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `faces` | a face element buffer | (required) | The faces whose winding to reverse. Any face set: a single face, a connected region, a disjoint scatter, faces sharing edges, or the whole mesh. Each is reversed independently (§5). |
+| `faces` | a face element buffer | (required) | The faces whose winding to reverse. Any faces: a single face, a connected region, a disjoint scatter, faces sharing edges, or the whole mesh. Each is reversed independently (§5), once for each time it is listed (§5.1). |
 | `flip_multires` | bool | `false` | Whether the per-loop **multi-resolution** displacement grids (the `CD_MDISPS` loop layer) are flipped *and re-oriented* to follow the reversed winding (§3.3). When the mesh carries no multires layer this flag has **no observable effect** — there is nothing to flip. It never affects topology, ordinary customdata, or the winding itself; it only governs how the multires grid is remapped on each reversed loop. |
 
 The operator emits **no output slot**: the input faces are reversed in place and
@@ -253,6 +253,22 @@ multires remap. Because each face is handled in isolation:
   (§8.6), and negating a normal twice is the identity. So reverse-faces is its
   own inverse (§7).
 
+### 5.1 A face listed more than once
+
+Nothing removes repeats from `faces`. A face is reversed once for each copy, so one listed twice
+keeps its winding, and one listed three times ends up reversed. Its first corner and its place in
+every radial cycle are the same as before in both cases (§3.1). It does not matter whether the
+copies are next to each other.
+
+Each copy also remaps the multires grids if `flip_multires` is set (§3.3).
+
+**Who can pass one.** The editor's tools fill the slot from the selection flags, and a flag holds
+a face once. The scripting layer refuses a list that holds a face twice: it raises an error
+before the operator runs. An element sequence is copied without that check. The faces of a
+vertex (`vert.link_faces`) come once for each corner at the vertex, so a face that visits it
+twice is listed twice. The faces of an edge (`edge.link_faces`) come once for each corner on
+the edge. A direct caller can pass any list.
+
 ---
 
 ## 6. Equivalence and testing
@@ -368,6 +384,7 @@ Building on `bmesh-compat-tests/src/fixtures.rs`:
   value: there is no `CD_MDISPS` grid to flip, so the two settings are
   indistinguishable (§3.3, §6.2).
 - **Double application.** Reversing twice is the identity (§5).
+- **A face listed twice.** It is reversed twice and keeps its winding (§5.1).
 
 ---
 
