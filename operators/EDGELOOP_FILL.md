@@ -80,7 +80,7 @@ The operator emits one output buffer:
 
 | Output | Type | Contents |
 |---|---|---|
-| `faces.out` | face set | Every **new** face the operator created — one n-gon per closed loop. A loop whose face already existed (§6) contributes nothing to this slot. |
+| `faces.out` | face buffer | Every **new** face the operator created — one n-gon per closed loop, in storage order (§5). A loop whose face already existed (§6) contributes nothing to this slot. |
 
 There is **no `normal` parameter** (unlike triangle-fill): edgeloop-fill has no
 projection plane to choose, because it never triangulates. Winding is settled by
@@ -171,17 +171,26 @@ for e in input_edges {               // buffer order
     }
 }
 if verts.len() != edge_count {
-    return Fail;            // fewer verts than edges — degenerate / multi-edge
+    return Fail;            // fewer verts than buffer entries
 }
 ```
+
+`edge_count` is the number of buffer entries, so an edge listed twice counts
+twice. Marking it a second time changes nothing, and it adds no vertex.
 
 This count test alone rejects the most common malformed inputs:
 
 - An **open chain** of `n` edges has `n + 1` vertices, so collecting the
   `(n+1)`-th vertex trips the "more verts than edges" guard → rejected.
-- A set with a **repeated/parallel edge** between the same vertex pair, or other
-  degeneracy that yields fewer distinct vertices than edges, trips the "fewer
-  verts than edges" guard → rejected.
+- A closed loop with **one side listed twice**, or with a second edge parallel to
+  a side also in the buffer, has `n` vertices for `n + 1` entries and trips the
+  "fewer verts" guard → rejected. Other loops in the buffer are rejected with it.
+
+Some malformed buffers pass the count check. A lone edge listed twice has two
+entries and two vertices, so `[e, e]` beside a triangle has five of each. An open
+chain with one edge listed twice also has equal counts. The valence check rejects
+both (§4). Two parallel edges between one pair of vertices, each listed
+once, pass both checks (§7).
 
 A clean union of several disjoint closed loops still satisfies
 `#vertices == #edges` overall (each loop contributes equal counts), so multiple
@@ -195,7 +204,8 @@ The count check (§3) is necessary but not sufficient — a "figure-eight" or a
 branched net can have `#vertices == #edges` yet not be a union of simple loops.
 The operator therefore adds a per-vertex **valence test**: counting only the
 *input* (marked) edges, **every collected vertex must touch exactly two of
-them**.
+them**. The count runs over the vertex's disk cycle, so an edge counts once
+however many times the buffer lists it.
 
 ```rust
 for v in &verts {
@@ -208,11 +218,17 @@ for v in &verts {
 A vertex with valence ≠ 2 in the marked set means the input is not a clean union
 of simple closed loops:
 
-- **Valence 1** — a dangling endpoint (an open chain that slipped past the count
-  check via some other compensating defect).
+- **Valence 1** — a dangling endpoint: an open chain that slipped past the count
+  check via some other compensating defect, or an end of a lone edge listed
+  twice.
 - **Valence 3+** — a branch point or a non-manifold T-junction where three or
   more loop edges meet; the "which way does the cycle continue?" choice is
   ambiguous.
+
+**No buffer that lists an edge twice fills anything.** To pass the count check it
+must have as many vertices as entries, and so fewer distinct edges than vertices.
+Each edge adds one to the valence of its two ends, so the valences average less
+than 2 and some vertex fails this check.
 
 If any vertex fails, the operator fills **nothing** and produces an empty
 `faces.out`. This all-or-nothing rejection is the key behavioural contrast with
@@ -228,7 +244,15 @@ Each loop is capped in three steps. A walk orders the loop's vertices (§5.1).
 The operator then looks for a face already on that cycle and skips the loop if
 it finds one (§6). Otherwise a vote decides whether the cap runs in walk order
 or against it, and one n-gon is built (§5.2). The new face is stamped with
-`mat_nr`, flagged smooth if `use_smooth` is set, and recorded in `faces.out`.
+`mat_nr`, flagged smooth if `use_smooth` is set, and marked for `faces.out`.
+
+The caps are built in the order of the walks, and each takes the next face slot
+([`../BMESH.md`](../BMESH.md) §3). `faces.out` is filled once, after the last
+loop, by a scan of the mesh's faces in storage order. The two orders agree on a
+mesh with no freed face slot left to reuse. Where faces were deleted earlier, the
+caps take the slot freed last first. Delete the faces in slots 2, 4 and 1, in that order, and
+three caps go to slots 1, 4 and 2; `faces.out` lists the first, the third, then
+the second.
 
 The cap is a function of the mesh and the buffer. Besides its connectivity, the
 mesh supplies three stored orders: each edge's endpoint order, each vertex's
@@ -298,7 +322,9 @@ first. It can also change the order in which the loops are capped.
 
 Side `i` of the cap joins `w[i−1]` and `w[i]`, indices taken modulo `n`, so
 side 0 is the closing side `w[n−1]`–`w[0]`. Each side is the existing edge
-between its two vertices, found by lookup. No edge is created.
+between its two vertices, found by a lookup from `w[i−1]` to `w[i]`. Each side is
+looked up once. The vote reads the edge found and the cap is built on it, whether
+the cap is kept or reversed. No edge is created.
 
 The vote runs over the sides of one loop:
 
@@ -328,18 +354,25 @@ The tally fixes the cap's vertices, listed here from its loop head
 ```rust
 let n = w.len();
 let (mut with, mut against) = (0, 0);
+let mut sides: Vec<EdgeKey> = Vec::new();   // sides[i] joins w[i-1] and w[i]
 for i in 0..n {
     let (from, to) = (w[(i + n - 1) % n], w[i]);
-    if let Some(entry) = radial_entry(edge_between(from, to)) {
+    let side = edge_between(from, to);
+    sides.push(side);
+    if let Some(entry) = radial_entry(side) {
         if entry.vert == from { with += 1 } else { against += 1 }
     }
 }
-let cap: Vec<VertKey> = if with > against {
-    once(w[0]).chain(w[1..].iter().rev().copied()).collect()    // w[0], w[n-1], .., w[1]
+// cap_edges[k] is the edge from cap[k] to the next corner. Here n >= 3; for a
+// loop of two edges see §7.
+let (cap, cap_edges): (Vec<VertKey>, Vec<EdgeKey>) = if with > against {
+    // w[0], w[n-1], .., w[1] on sides 0, n-1, .., 1
+    (0..n).map(|k| (n - k) % n).map(|i| (w[i], sides[i])).unzip()
 } else {
-    once(w[n - 1]).chain(w[..n - 1].iter().copied()).collect()  // w[n-1], w[0], .., w[n-2]
+    // w[n-1], w[0], .., w[n-2] on sides 0, 1, .., n-1
+    (0..n).map(|i| (w[(i + n - 1) % n], sides[i])).unzip()
 };
-create_face(&cap);
+create_face(&cap, &cap_edges);
 ```
 
 Two consistently wound neighbours run their shared edge in opposite directions,
@@ -370,6 +403,34 @@ lookup steps through both vertices' disk cycles together from their anchors,
 testing `w[i−1]`'s edge before `w[i]`'s at each step, and takes the first edge
 that joins the pair. If that is the edge outside the buffer, the vote reads its
 radial entry and the cap is built on it.
+
+The lookup from `a` to `b` and the one from `b` to `a` can find different edges:
+they do exactly when both disks reach their first joining edge at the same step
+and the two edges differ, since each lookup tests its own first vertex's edge
+first. Creating and deleting edges cannot cause that, because parallel edges join both disks in one order.
+Two things can: moving an edge's end to another vertex, as a vertex splice does,
+and setting a disk anchor to another edge, as splitting a face along an edge net
+does ([`../BMESH_API.md`](../BMESH_API.md) §6). The
+direction of the walk then decides which edge is used. The direction of the cap
+does not: a reversed cap runs the side from `w[i]` to `w[i−1]`, on the edge found
+from `w[i−1]` to `w[i]`.
+
+For example, create edge B as `(1,6)`, a face on vertices 6, 1 and 2, then edge A
+as `(0,1)` and wire edges `(1,3)`, `(3,4)`, `(4,0)`. Splice vertex 6 into 0. A and
+B now both join 0 and 1. A is the anchor of 0 and B the anchor of 1, so the lookup
+from 0 finds A and the one from 1 finds B. The buffer holds A and the three wire
+edges. Another face on `{3,4}` gives the far side a vote.
+
+| First buffer edge | `w` | B's face runs B | Far face runs | `with` | `against` | Cap | On |
+|---|---|---|---|---|---|---|---|
+| A | 0, 1, 3, 4 | `1 → 0` | `3 → 4` | 1 | 0 | 0, 4, 3, 1 | A |
+| A | 0, 1, 3, 4 | `1 → 0` | `4 → 3` | 0 | 1 | 4, 0, 1, 3 | A |
+| `(1,3)` | 1, 0, 4, 3 | `1 → 0` | `4 → 3` | 2 | 0 | 1, 3, 4, 0 | B |
+| `(1,3)` | 1, 0, 4, 3 | `0 → 1` | `3 → 4` | 0 | 2 | 3, 1, 0, 4 | B |
+| `(1,3)` | 1, 0, 4, 3 | `0 → 1` | `4 → 3` | 1 | 1 | 3, 1, 0, 4 | B |
+
+Row 5 is decided by B, which is not in the buffer. A has no face, so a vote read
+from A would score 1 to 0 and reverse the cap.
 
 ### 5.3 Worked examples
 
@@ -455,9 +516,31 @@ and skips the capped ones in a single call.
 
 ## 7. Edge cases
 
-- **Fewer than three edges.** A loop needs at least three edges (and three
-  vertices) to bound a face. A single edge (two verts) trips the §3 count guard;
-  a doubled edge between two verts trips it the other way. Nothing is created.
+- **Single edge.** Two vertices for one entry trip the §3 count guard. Listed
+  twice, the edge passes that guard and fails the valence check (§4). Nothing is
+  created.
+- **Loop of two parallel edges.** Two edges between the same vertices `a` and
+  `b`, each listed once, pass both checks: two vertices, two edges, and two marked
+  edges at each vertex. The loop is walked as `w = a, b` or `b, a`, and the §6 skip
+  applies to it. If it has no face yet, the result depends on the lookups of §5.2
+  from `a` to `b` and from `b` to `a`.
+  - *Both find the same edge.* This is the usual case. The lookups can differ
+    only after an edge's end was moved or a disk anchor was reset (§5.2), so test
+    them rather than how the two edges were made. BMesh crashes, whether the loop
+    is alone in the buffer or beside others, so there is no result to match. A port refuses
+    the whole call: it creates nothing, for the other loops either, and returns an
+    empty `faces.out`. It can test every such loop before it builds a cap, since
+    capping one loop changes no lookup or face of another.
+  - *They find different edges.* BMesh builds a face of two corners and returns it
+    in `faces.out`. Each corner lies on the edge that the lookup from its own
+    vertex finds: `a`'s on the edge found from `a` to `b`, `b`'s on the edge found
+    from `b` to `a`. The vote of §5.2 is taken as for a longer loop, but it only
+    places the loop head, at `w[0]` if `with > against` and at `w[1]` otherwise. In
+    the terms of §5.2's code, the corners and their edges are
+    `(w[0], sides[1]), (w[1], sides[0])` if `with > against`, and
+    `(w[1], sides[0]), (w[0], sides[1])` otherwise. §5.2's reversed branch would
+    swap the two edges.
+    The stored normal is zero. Other loops in the buffer are capped as usual.
 - **Open (non-closed) chain.** `n` edges, `n + 1` verts → the §3 count check
   rejects it. The operator fills nothing; it does **not** try to close the chain.
 - **Branching / non-manifold input.** A vertex where three or more loop edges
@@ -509,6 +592,9 @@ winding and loop head, which that document's carve-out obliges to match.
   the same construction sequence, with the same faces and edges in the same
   order and the same vertex order within each, and passes the loop edges in the
   same order, because §5.1 and §5.2 read stored orders that construction sets.
+- **Parallel edges and storage order need a comparison by place in storage.** One
+  that names an edge by its two vertices cannot tell twins apart, and one that
+  takes `faces.out` as a set does not see its order (§5).
 - **The loop head needs its own check.** A comparison that takes a face up to
   rotation cannot tell which corner §5.2 makes the cap's first. A test that pins
   the loop head reads the cap's vertex list.
@@ -540,7 +626,14 @@ one-off shapes built in the test file):
 - **Already-faced loop (idempotence)**: cap a loop that already has its face and
   assert a no-op (`faces.out` empty, mesh unchanged) — §6.
 - **Open / branched / under-edged input (rejection)**: an open chain, a
-  branch-point net, or a sub-3-edge set; assert nothing is created (§3, §4).
+  branch-point net, or a single edge; assert nothing is created (§3, §4).
+- **An edge listed twice**: a lone edge beside a triangle, which only the valence
+  check rejects, and one side of a loop, which the count check rejects.
+- **Loop of two parallel edges**: with lookups that agree and with lookups that
+  differ, alone and beside a triangle (§7).
+- **Parallel twin outside the buffer**: the rows of §5.2's table.
+- **Storage order**: three caps in one call, with no freed face slot and with slots
+  freed so that the caps take them out of storage order (§5).
 
 ### Test status
 
@@ -575,6 +668,27 @@ head, equals BMesh's.
   quad beside it in one call, the rim's edges first in the buffer. The rim
   scores 4 to 0 and is reversed. The free quad scores 0 to 0 by its own tally
   and is kept.
+
+The next arms compare the two meshes by place in storage: each edge's ends, each
+face's corners and edges from its first corner, normals, the faces on each edge
+from its radial entry, and `faces.out` in order.
+
+- **An edge listed twice (§3, §4).**
+  `edgeloop_fill_edge_listed_twice_{beside_a_triangle,alone}_creates_nothing`,
+  `edgeloop_fill_triangle_with_a_side_listed_twice_creates_nothing` and
+  `edgeloop_fill_quad_with_a_side_listed_twice_beside_a_triangle_creates_nothing`.
+- **Loop of two parallel edges (§7).**
+  `edgeloop_fill_digon_crashes_bmesh_when_both_lookups_find_one_edge` runs BMesh
+  alone, in child processes. The arms
+  `edgeloop_fill_digon_on_two_lookups_{caps_with_two_corners,beside_a_triangle_caps_both,vote_moves_the_first_corner}`
+  have lookups that differ. Each fills a second time and expects nothing new.
+- **Parallel twin (§5.2).** The five rows of its table, in order:
+  `edgeloop_fill_twin_{reversed,kept}_cap_walked_from_0_to_1`,
+  `edgeloop_fill_twin_{reversed,kept}_cap_walked_from_1_to_0` and
+  `edgeloop_fill_twin_outside_the_buffer_decides_the_vote`.
+- **Storage order (§5).**
+  `edgeloop_fill_three_caps_by_place_{with_no_free_slot,in_freed_slots}`, the
+  second on §5's example.
 
 The other arms:
 

@@ -332,7 +332,9 @@ there). When the test accepts a loop that contains a face, §6 caps it and this 
 does not run.
 [Edgeloop fill](EDGELOOP_FILL.md) applies none of these tests. Once its buffer passes
 the checks of §3 and §4 there, it skips a loop only when a face already has that
-vertex cycle (§6 there).
+vertex cycle (§6 there). A loop of two parallel edges is the exception: where BMesh
+would crash on it, a port refuses the whole buffer (§7 there), and the selection
+goes on to §10.
 
 **Material and smooth flag.** This branch does not pass `mat_nr` or `use_smooth` on.
 Its caps have material `0` and are flat. Edgeloop fill runs no attribute flood, so
