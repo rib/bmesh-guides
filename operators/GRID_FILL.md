@@ -907,7 +907,8 @@ comes from their memory addresses. That order decides what remains in two cases:
 - A split whose survivor is the second stored end of a short edge. It needs a doubling
   pass, and then a later split between a scaffold and the vertex it is on. Two short
   edges then end at the same new vertex. Depending on which one collapses first, a
-  scaffold can outlive the vertex of the input.
+  scaffold can outlive the vertex of the input. An edge of the input at that vertex can then be
+  merged into a new edge, or into an edge parallel to it, and be gone (§3.4c).
 - A side and a rail that both have a scaffold on the same corner of the lattice. An
   interior edge from one scaffold and an interior edge from the other become one, and
   either can be the one that stays. The vertices are still fixed.
@@ -994,8 +995,9 @@ from their memory addresses. This decides the order round:
 
 - a vertex that more than one added vertex is on. Each added vertex brings its edges to the
   end when its turn comes. This includes a corner where a side and a rail both have one;
-- both ends of an edge that remains of two new ones (the corner with two scaffolds in
-  §3.4b), since either can be the one that goes.
+- both ends of an edge that remains of two or more where it is not fixed which one does: of two
+  new edges (the corner with two scaffolds in §3.4b), or of edges at a vertex that an added one
+  can outlive.
 
 Round these vertices, only which edges there are is fixed. Any order will do. Round all
 others the order is as above, also in the same mesh.
@@ -1024,8 +1026,59 @@ For two common cases this gives:
   already had a face `e`, it ends with `[f0, e, f1]`. An implementation that puts both faces
   on the wire as it makes them gets `[f1, f0]` and `[f1, e, f0]`.
 
-The order is not fixed for an edge that gets faces from the collapse of more than one short
-edge, or that remains of two new ones.
+**Where the order of the faces is not fixed.** Only an edge that a merge can reach is in
+doubt. To find these edges, look at the mesh after the faces are made and before the first
+collapse. Each added vertex is on a vertex of the input. Group the edges, without the short
+ones, by the two vertices that their ends are on. An interior vertex counts as itself. Each
+group ends as one edge, or as several parallel ones.
+
+If a group has one edge, nothing is merged into it and its order is fixed. So a split member
+edge without a parallel edge always has the order of the steps above, also in a mesh where it
+is not fixed which vertex remains (§3.4b).
+
+If it has more, find the edges that *stay*. A short edge collapses onto its first stored end.
+An edge stays if, from each of its ends, short edges lead from first end to second end to the
+matching end of every other edge in the group, or the two ends are the same vertex. No other
+edge of the group can outlive it. The order is fixed in these cases:
+
+- One edge stays and the group has one other. The other is merged into it. This is the input
+  wire above, also if two vertices are added on `s`, and an edge parallel to a split member
+  edge, also if a vertex is added on each end.
+- Several edges stay, which are parallel edges of the input, and the group has at most one
+  other edge. From both of their vertices, short edges must lead to every vertex added there,
+  so that neither vertex can go. The other edge goes into the one that the lookup finds.
+  The lookup takes the one in the lower place, counted from each end's first edge. At equal
+  places, the survivor's wins. The choice is not fixed if the ends start with different
+  parallel edges and the order of the collapses can change that result: by first removing
+  edges before one of them, or, at equal places with a vertex added on each end, by deciding
+  which end is the last survivor.
+- The group is two new edges at a corner with two scaffolds, and the corner is
+  `grid[0][rows-1]` or `grid[cols-1][0]`. The cell there loses its face, and it is made after one
+  of its two neighbours and before the other. Either edge can remain, but it ends with the
+  face that was made first, and then the other.
+
+In every other group of more than one edge the order is not fixed. These are:
+
+- the two new edges at the corner `grid[0][0]` or `grid[cols-1][rows-1]`. The cell there is
+  made before both its neighbours or after both;
+- an edge of the input and either a new edge or the split member edge, where the short edges
+  between their ends do not all lead away from one of the two. This needs a vertex of the
+  input that an added one can outlive (§3.4b). If the input's vertex collapses onto the added
+  one, a wire is merged into the new edge, which remains in its place;
+- parallel edges of the input that both end at such a vertex. They move one at a time, and the
+  second is merged into the first. If the vertex remains, both edges do;
+- three or more edges of which two or more do not stay;
+- parallel edges among which the choice of the lookup is not fixed, as above.
+
+For such a group, only which faces there are between the two vertices is fixed.
+
+> **Worked check.** Side A is one edge `s`–`e` and grows to five, side B is `t0` to `t4`, and
+> each rail is one edge. Side A's slots become `s p q r e`. The short edges, first end first,
+> are `s`–`p`, `p`–`q` and `r`–`q`, and the member edge is `r`–`e`. The new edges are
+> `p`–`t1`, `q`–`t2` and `r`–`t3`. A wire from `s` to `t1` or `t2` stays, since the short edges
+> lead from `s` to `p` and `q`, so its order is fixed. They do not lead to `r`. If `r`–`q` is
+> collapsed last, `r` remains in place of `s`, and a wire from `s` to `t3` is merged into the new
+> edge. If it is collapsed first, the new edge is merged into the wire.
 
 > **Test status.** `op_grid_fill_rails.rs` compares the edges round every vertex on both
 > backends. The `grid_fill_edge_order_…` arms cover equal and unequal spans, a hole, a rail
@@ -1034,16 +1087,20 @@ edge, or that remains of two new ones.
 > another edge. `grid_fill_rail_search` and `grid_fill_corner_data_search` compare the same
 > on random meshes, and compare the vertices whose order is not fixed by their set of edges.
 >
-> Both files also compare which faces each edge has, and BMesh's order of them with a model of
-> this section. They leave out the order of the faces in a mesh where it is not fixed which
-> vertex remains (the table in §3.4b). `grid_fill_parallel_edges_to_choose_from_at_the_collapse` and
-> `grid_fill_parallel_edge_that_the_collapse_finds_second` cover the choice in §3.4b. Two arms
-> compare loopmesh's order of the faces:
-> `grid_fill_face_order_round_an_edge_across_the_frame` and
-> `grid_fill_face_order_round_a_side_edge_of_several_faces`. They are ignored, since loopmesh
-> has another order there. The other arms print such edges and the two searches count them,
-> without failing. `grid_fill_parallel_edge_of_several_faces_on_a_rail` has some on rails, and
-> `grid_fill_rail_search` has none.
+> Both files compare the faces round every edge, and check BMesh against a model of this
+> section. The `DATA` and `ORDER` arms of `op_grid_fill_corner_data.rs`, its search and every
+> arm of `op_grid_fill_rails.rs` fail if loopmesh's order differs. Only the groups above that are not fixed are
+> left out. For them the faces between the two vertices are compared as a set, and each arm
+> prints how many there are. The `grid_fill_face_order_…` arms cover wires and parallel wires
+> across the frame, for sides and for rails, side edges of several faces, a corner with two
+> scaffolds, and a wire at a vertex that an added one can outlive.
+> `grid_fill_parallel_edges_to_choose_from_at_the_collapse`,
+> `grid_fill_parallel_edge_that_the_collapse_finds_second` and
+> `grid_fill_parallel_edges_where_another_merge_moves_the_choice` cover the lookup among
+> parallel edges. `grid_fill_face_order_in_any_order_of_the_collapses` runs the model alone with
+> 24 orders of the collapses for each mesh, and reaches every kind of group that is not fixed.
+> Those groups come out differently, and no others do. Where the only parallel edge that is
+> added has no face, just the fixed groups are checked.
 
 ---
 
