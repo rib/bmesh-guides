@@ -68,14 +68,14 @@ triples of vertex indices come out?
 Every face entering either context is dispatched by vertex count.
 
 ```
-                          face->len
-                            │
-        ┌──────────────┬────┴─────┬──────────────┐
-        │              │          │              │
-       n=3            n=4        n=5             n>=5
-        │              │          │              │
-   fast path     quad path   ear-clip       ear-clip
-   §4            §5 / §6     §7             §7
+                 corners in the face
+                          │
+          ┌───────────────┼───────────────┐
+          │               │               │
+         n=3             n=4             n≥5
+          │               │               │
+      fast path       quad path       ear-clip
+         §4            §5 / §6           §7
 ```
 
 The dispatch is the outer skeleton. Both render-time and operator
@@ -190,93 +190,79 @@ The default split is the **0–2 diagonal**: triangles `(0, 1, 2)` and
                                   (0, 2, 3)
 ```
 
-The default is overridden only when the 0–2 diagonal would produce a
-**flipped** triangle — i.e. one of the two halves would have a normal
-opposite to the face's overall winding, which happens on concave quads
-where the diagonal exits the polygon. In that case the split is rotated
-to the 1–3 diagonal:
+The split uses the **1–3 diagonal** instead when 0–2 would give one of the two
+triangles the opposite facing to the other. In a flat quad this happens when
+corner 1 or corner 3 is concave, because the 0–2 diagonal then runs outside the
+polygon. Take corners 0 to 3 at `(0, 0)`, `(2, 1)`, `(4, 0)` and `(2, 4)`:
 
 ```
-        3 ─────── 2                  3 ─────── 2
-        │         │                  │ ╲       │
-        │         │   flip-aware     │   ╲     │
-        │         │  ────────────►   │     ╲   │
-        │         │       (1-3)      │       ╲ │
-        0 ─────── 1                  0 ─────── 1
+          3                           3
+         ╱ ╲                         ╱│╲
+        ╱   ╲                       ╱ │ ╲
+       ╱     ╲       split 1–3     ╱  │  ╲
+      ╱   1   ╲      ─────────►   ╱   1   ╲
+     ╱  ╱   ╲  ╲                 ╱  ╱   ╲  ╲
+    0 ╱       ╲ 2               0 ╱       ╲ 2
 
                                   triangles:
-                                  (0, 1, 3)    (in tri-a output slot)
-                                  (1, 2, 3)    (in tri-b output slot)
+                                  (0, 1, 3)
+                                  (1, 2, 3)
 ```
+
+Corner 1 is concave, and the segment from 0 to 2 passes below it, outside the
+quad.
 
 ### 5.1 The fast flip check
 
-The flip check examines only the 0–2 diagonal — it does not score both
-diagonals and pick a winner. The test is "would diagonal 0–2 produce a
-flipped triangle?", asked as a pure 3D predicate without using the face
-normal:
+The check looks at the 0–2 diagonal only. It does not test 1–3 or compare the two.
+With `p0` to `p3` the positions of corners 0 to 3:
 
 ```text
-d12 = v2 - v1
-d13 = v3 - v1
-d14 = v4 - v1
-cross_a = d12 × d13           (normal of tri 0-1-2 multiplied by 2)
-cross_b = d14 × d13           (normal of tri 0-3-2 multiplied by 2, with
-                               an intentional ordering flip — see below)
-flipped = (cross_a · cross_b) > 0
+to_1 = p1 - p0
+to_2 = p2 - p0
+to_3 = p3 - p0
+normal_012 = to_1 × to_2      (normal of triangle 0-1-2, length twice its area)
+normal_032 = to_3 × to_2      (normal of triangle 0-3-2, the reverse of 0-2-3)
+flipped = (normal_012 · normal_032) > 0
 ```
 
-The dot of the two cross products is positive when the two triangles
-would have **same-side normals** — and with the deliberate ordering flip
-in `cross_b` (`v3` and `v4` swapped relative to the "natural" winding),
-"same side" means "would-be-flipped". Negative means the two halves of
-the 0–2 split sit on opposite sides of the diagonal, which is the
-non-flipped (convex-on-that-diagonal) case.
+`normal_032` is taken with the winding opposite to that of the triangle 0-2-3. When the two
+triangles face the same way, the two vectors therefore point apart and the product
+is negative. A positive product means that the triangles face opposite ways, and the split
+moves to 1–3.
 
-The check deliberately ignores the cached face normal. BMesh comments
-flag this: using the normal would make the result depend on whether
-normals have been recomputed, leaving tessellation "unstable" — the
-same mesh would tessellate differently before and after a normal
-refresh. The independent 3D check is constant regardless of the cache.
+| Quad | `normal_012` (z) | `normal_032` (z) | Product | Split |
+|---|---|---|---|---|
+| unit square `(0,0) (1,0) (1,1) (0,1)` | 1 | -1 | -1 | 0–2 |
+| the concave quad above | -4 | -16 | 64 | 1–3 |
+
+The check does not read the stored face normal, so refreshing normals never changes
+the split.
 
 ### 5.2 Output convention
 
-The two triangles always go into a fixed-shape pair of output slots,
-"tri-a" and "tri-b". When the default 0–2 diagonal is used:
+A quad gives two triples, in this order and each from this first corner:
 
-```
-  tri-a = (loop0, loop1, loop2)
-  tri-b = (loop0, loop2, loop3)
-```
+| Split | First triple | Second triple |
+|---|---|---|
+| 0–2 | `(0, 1, 2)` | `(0, 2, 3)` |
+| 1–3 | `(0, 1, 3)` | `(1, 2, 3)` |
 
-When the diagonal is rotated to 1–3, the slots are *patched in place*
-rather than rewritten from scratch:
-
-```
-  tri-a[2] takes the loop that was in tri-b[2]   (loop3)
-  tri-b[0] takes the loop that was in tri-a[1]   (loop1)
-
-  → tri-a = (loop0, loop1, loop3)
-    tri-b = (loop1, loop2, loop3)
-```
-
-This patching matters for parity: the *unordered* set of triangles is
-the same as a "fresh write" of `(loop0, loop1, loop3)` and
-`(loop1, loop2, loop3)`, but the per-slot ordering is *not*. The order
-of vertices within each triangle is observable — it determines the
-triangle's winding and the order in which loop-level attributes get
-attached to triangle corners in the operator path. Parity requires the
-same in-triangle order.
+Both triples keep the winding of the quad. The order of the two, and the first corner
+of each, are part of the result.
 
 ### 5.3 Ties
 
-The fast check tests `> 0`, not `>= 0`. The boundary case (dot product
-exactly zero, i.e. the two halves of the 0–2 split coplanar with the
-diagonal) takes the default 0–2 path. This is a deliberate choice —
-genuine ties in floating-point are vanishingly rare, but on perfectly
-planar convex quads the value is small-negative rather than zero, so
-the boundary policy is rarely visible. A parity implementation must
-use the same comparison sense.
+The check tests `> 0`, so a product of exactly zero keeps the 0–2 split. The product is zero
+in two cases:
+
+- One of the triangles 0-1-2 and 0-2-3 has no area, because its three corners lie on a line
+  or two of them coincide.
+- The quad is folded along 0–2 so that the two triangles are at a right angle.
+
+A flat quad whose two triangles both have area is not a tie. The product is then four times
+the product of the two areas, negative if the triangles face the same way and positive if
+not.
 
 ---
 
@@ -813,15 +799,13 @@ union:
 
 ```
         v2                          v2
-       /│\                          /─\
-      / │ \                        /   \
-     /  │  \                      /     \
-    /   │   \      swap          /───────\
-   v3   │   v1    ──────►       v3───────v1
-    \   │   /     diagonal       \       /
-     \  │  /                      \     /
-      \ │ /                        \   /
-       \│/                          \─/
+       ╱│╲                         ╱  ╲
+      ╱ │ ╲                       ╱    ╲
+     ╱  │  ╲         swap        ╱      ╲
+   v3   │   v1    ──────────►  v3────────v1
+     ╲  │  ╱       diagonal      ╲      ╱
+      ╲ │ ╱                       ╲    ╱
+       ╲│╱                         ╲  ╱
         v4                          v4
 
     triangles before:           triangles after:
@@ -1077,14 +1061,11 @@ should fail visibly.
 
 ### 9.4 Operator-side duplicate-tri detection
 
-When the destructive operator splits an n-gon, it can sometimes emit a
-triangle whose three-vertex set coincides with that of a face that was
-already in the mesh before the operator ran. The operator detects this
-*post-hoc* — after each new triangle is created — and records the
-offending faces into a caller-provided out-list. The detection is
-**operator-side**, not algorithm-side: the triangulation kernel (§7,
-§8) produces only index triples and is unaffected. What follows is the
-operator contract a parity implementation must reproduce.
+A new triangle can have the same three vertices as a triangle that is already in the
+mesh. The older one may have been there before the call, or may come from a face cut
+earlier in the same call. The per-face cut builds the new triangle all the same and
+reports it as a **duplicate**. The kernel (§7, §8) plays no part in this. It returns
+index triples and does not see the rest of the mesh.
 
 **Surgery primitive.** The operator builds each new triangle through a
 face-construction primitive analogous to BMesh's
@@ -1118,15 +1099,14 @@ contract above, but only one produces a duplicate-tri report:
   triangulated. When a new triangle uses that vert pair, the
   surgery reuses the wire edge — promoting it from a 0-loop wire to
   a 2-loop manifold internal edge of the new triangulation. **No
-  duplicate triangle results.** The radial walk described below
-  finds no sibling triangle face and the check does not fire. The
+  duplicate triangle results.** The check below
+  finds no other triangle on the edge. The
   mesh simply has one fewer wire edge afterwards.
 - *Pre-existing coincident triangle.* A triangle face already
   exists with the same three-vertex set as a would-be new triangle.
   After the surgery, both the pre-existing face and the new face
-  sit on the same edge's radial. The radial walk finds the
-  sibling, the check fires, and the new triangle is appended to
-  the duplicate-faces out-list.
+  sit on the same edge's radial. The check finds the
+  older triangle and reports the new one as a duplicate.
 
 The two cases look superficially similar — both are "the diagonal
 already existed in the mesh" — but only the second produces a
@@ -1138,39 +1118,24 @@ duplicate face.
 > "Which handle is listed" below tracks that swap. §9.5 documents
 > the survival contract in full.
 
-**The detection check.** For each newly-created triangle face the
-operator walks the radial cycle of the new tri's **first loop's
-edge**. If the radial contains *any other* loop whose face is a
-triangle (`face.len == 3`) **and** whose previous-loop vert matches
-the new triangle's previous-loop vert (i.e. the sibling closes a
-triangle on the same third vertex), the new triangle's three-vertex
-set must equal that sibling's, and it is recorded as a duplicate.
-The walk stops on the first match.
+**The detection check.** Each new triangle is tested as soon as it is built, against the
+triangles that exist then. It is a duplicate if the edge from its
+first corner to its second carries another triangle whose third vertex is the same. Winding does not matter, and
+neither does the older triangle's first corner.
 
-The check is intentionally narrow: it only inspects the radial of
-the new triangle's *first* loop's edge, not all three. It will not
-catch every conceivable coincident-tri pathology — for instance, a
-duplicate that happens to share only the second or third edge of the
-new triangle with a pre-existing tri (which would require the first
-edge to be freshly allocated, contradicting the common case). What
-it does catch is the common case where the surgery has just reused
-an edge that a pre-existing triangle was already sitting on.
+One edge is enough. Edge reuse puts the new triangle on the edges that the older one
+uses, so if two triangles have the same vertices they share all three edges. The exception
+is a mesh with two edges between one pair of vertices. If the new triangle's first side
+goes on one of them and the older triangle is on the other, the new triangle is not
+reported, even though they share the other two edges.
 
-**Where the output goes.** The detection appends the duplicate faces
-to a caller-provided list (BMesh exposes it as the
-`face_map_double.out` operator slot, and the per-face C entry point
-threads an equivalent list through an `r_faces_double` parameter).
-The triangulation operator itself does nothing with the duplicates;
-the caller decides whether to delete them. BMesh's mesh-wide
-triangulate wrapper deletes them by default; the per-face entry point
-hands the list back unchanged so callers can implement their own
-policy.
+**What happens to the duplicates.** The per-face cut leaves them in the mesh and returns
+the list. §9.6 says which of the calls on many faces delete them.
 
 **Which handle is listed.** Each entry is the handle that names the
 duplicate triangle after the call: the source face's handle when the
 duplicate is the last triangle in construction order (§9.5), and the
-new face's own handle otherwise. The face that was already in the mesh
-is never listed.
+new face's own handle otherwise. The older triangle is not listed for it.
 
 ### 9.5 Source-face-handle survival and positional loop-customdata mapping
 
@@ -1201,7 +1166,7 @@ not a handle aliased onto an unrelated face. The contract:
 
 The mechanism that satisfies this is **reuse of the source face as the
 final output triangle** rather than killing it and minting `n − 2`
-all-new faces. Concretely, an implementation has two equivalent routes:
+all-new faces. Concretely, an implementation has two routes:
 
 - *Rewrite-in-place.* Build the first `n − 3` triangles as new faces,
   then for the last triple rewrite the source face's own loop cycle in
@@ -1215,9 +1180,9 @@ all-new faces. Concretely, an implementation has two equivalent routes:
   free the now-redundant throwaway face. The handle that survives is the
   source's; the freed handle is the throwaway's.
 
-Both routes leave the same observable result: the source handle is live
-and names one output triangle carrying the source's per-face
-attributes. The choice between them is internal.
+After either route the source handle is live and names one output triangle carrying
+the source's per-face attributes. The two differ in the slots they take and free. BMesh's
+slots are those of the second route (§9.6, "Slots").
 
 The **canonical/topological result is identical** whether the source
 face is reused or killed-and-rebuilt: the same `n − 2` triangles, same
@@ -1267,23 +1232,8 @@ had no face when its first triangle was attached. Those edges are the created
 diagonals and any reused wire edge. The surviving triangle has the tag only if
 the source face did.
 
-The `triangulate` operator applies the per-face call to its input faces, and
-differs in three ways:
-
-- **Tags.** It first clears the general tag on every face and edge of the mesh
-  and sets it on the input faces, then runs each per-face call with the tagging
-  option. On return the tagged faces are the output triangles plus any input
-  face that was already a triangle, and the tagged edges are those the option
-  tags. The caller's earlier values of the general tag on faces and edges are
-  lost. The other tags are not cleared.
-- **Stored normals.** As the outermost operator it refreshes them on return
-  ([`BMESH.md`](BMESH.md) §11.3).
-- **Selection.** As the outermost operator it ends with the framework's
-  selection flush ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §9,
-  "Edge rotate", *Callers*), which also recounts the selection. In vertex select
-  mode a visible face whose vertices are all selected therefore ends as selected
-  triangles with selected diagonals. In edge mode an unselected diagonal leaves
-  its triangles unselected, and in face mode the triangles stay unselected.
+The calls that cut many faces at once treat tags, stored normals and selection in ways of
+their own (§9.6).
 
 #### Positional loop-customdata source mapping
 
@@ -1325,6 +1275,150 @@ triangle corner sits on one of the original `n` polygon vertices, so
 every corner has a well-defined source index `k`. There are no corners
 without a positional source; the diagonal edges add edges and loops, not
 vertices.
+
+### 9.6 Cutting many faces at once
+
+Two calls apply the per-face cut of §9.4 and §9.5 to many faces:
+
+- The **plain form** takes the faces, the two methods and a size limit, and returns
+  nothing. It can also be told to take every face in the mesh.
+- The **operator form** is the `triangulate` operator. It takes the faces and the two methods,
+  and returns four outputs.
+
+Both cut the same faces into the same triangles. They differ in what follows:
+
+| | Plain form | Operator form |
+|---|---|---|
+| Size limit | the caller's, 4 or more | 4 |
+| Duplicate triangles (§9.4) | deleted after the last cut | kept, and listed |
+| Stored normals | each triangle keeps the source face's; vertex normals stay as they were | every face and vertex normal is refreshed on return ([`BMESH.md`](BMESH.md) §11.3) |
+| Selection | the triangles are unselected; no flush | the triangles are unselected, then the selection is flushed ([`BMESH.md`](BMESH.md) §6) |
+| General tag | see "The general tag" below | cleared on all faces and edges, then set on the results |
+
+The operator form refreshes normals and flushes the selection only when it is the outermost
+operator. Run inside another operator it does neither, and each triangle keeps the source face's
+stored normal.
+
+#### Which faces are cut, and in what order
+
+A face is cut if the call names it and it has at least as many corners as the limit. The
+limit cannot be below 4, since a triangle cannot be cut. BMesh's plain form must not be
+given less, and an implementation can treat a lower value as 4.
+
+Faces are cut in storage order ([`BMESH.md`](BMESH.md) §3). The order in which the caller names
+them has no effect, and naming a face twice is the same as naming it once. New triangles are never
+cut again, wherever they are stored.
+
+Hidden faces are cut like visible ones, and their triangles are hidden. A new diagonal is
+visible, even inside a hidden face.
+
+An n-gon is projected along the normal it stores when the call starts (§3). Neither form refreshes
+normals first.
+
+#### Slots
+
+An implementation that keeps the steps below gives every element the same place in storage as
+BMesh. A new element takes the slot of its kind that was freed last, or the next
+unused one if none is free.
+
+1. The `n − 2` triangles of a face are built in the order of the final triples (§6.4, §7, §8.4),
+   all of them as new faces. Each takes a face slot, three corner slots from its first corner on,
+   and an edge slot for each side that has no edge yet. The side from the third
+   corner back to the first is taken first, then the side from the first corner, then the side from
+   the second ([`BMESH_API.md`](BMESH_API.md) §3). If a beautified octagon's first triples are
+   `(7, 0, 6)`, `(0, 1, 2)` and `(6, 2, 4)`, the first makes the edge 0–6, the second 2–0, and the
+   third 4–6, 6–2 and 2–4, in that order. A new edge stores the corner that its side starts from as
+   its first vertex.
+2. When all are built, the source face takes over the corners of the last triangle, and keeps
+   its own slot. Its old corners are freed, from its first corner round the cycle. The slot that
+   the last triangle had as a new face is then freed.
+3. The next face to be cut takes those freed slots first.
+
+So a cut face stays in its place and holds the last triangle. The others fill free slots
+or go to the end.
+
+#### Deleting the duplicates
+
+The plain form deletes every duplicate that §9.4 reports. The older triangle stays, with its
+own data, flags, winding and first corner. If two of the named faces give the same triangle, the
+duplicate is the one from the face stored later. If more than two triangles coincide, every one
+that was reported goes, and only the one that was there first stays.
+
+Nothing is deleted until the last face is cut. A face cut after a duplicate was found
+therefore cannot take the duplicate's slot. The duplicates then go in reverse order: the one
+found last is deleted first. Each deletion frees the three corners from the first one on, and then the
+face. All edges and vertices stay. Where no two edges join the same two vertices, none is left
+without a face, because the older triangle uses the same three edges.
+
+If the duplicate is the last triangle of its source face, the deleted face has the source's
+handle (§9.5), and the caller's handle is dead after the call. The deletion also takes that
+face out of the selection history, and clears the active face if it was that one.
+
+#### The general tag
+
+The **plain form** knows the faces to cut by their general tag, which the caller sets
+beforehand, and clears no tag itself. On return:
+
+- Every triangle of a cut face has the tag. A named triangle still has it.
+- Each edge that §9.5's tagging option tags has it: the edges along the cuts that had no
+  face before.
+- Every other element has the tag it had.
+
+An implementation that takes a list of faces gives the same result by setting the tag on the named
+faces first and clearing none.
+
+When the plain form is told to take every face, it sets no tag and clears none. All triangles of
+a cut face, the last one included, have the tag if the face had it. The diagonals it creates are
+untagged. Every other element keeps the tag it had, a reused wire edge included.
+Naming every face is not the same call: it tags the triangles and the new edges.
+
+The **operator form** first clears the tag on every face and edge, hidden ones included. On
+return it is set on the elements of `faces.out` and `edges.out`, and on those left out of the
+two lists only because they are hidden. Vertex tags are not touched.
+
+#### The four outputs
+
+| Output | Holds |
+|---|---|
+| `faces.out` | the visible faces among these: every triangle of a cut face, and every named face that was already a triangle |
+| `edges.out` | the visible edges along the cuts that had no face before the call |
+| `face_map.out` | for each triangle of a cut face, that triangle as the key and its source face as the value |
+| `face_map_double.out` | for each duplicate, that duplicate as the key and its source face as the value |
+
+**The lists.** `faces.out` and `edges.out` are in storage order, and each element appears once. That is the
+order after the call, so a triangle built late can come early if it took a free slot.
+
+- Duplicates are in `faces.out`. The older triangle is not, unless the call named it or made it.
+- An existing wire edge that a cut reuses is in `edges.out`, though the call did not create it. If it
+  is hidden it is left out.
+- A diagonal that reuses an edge of another face is not in `edges.out`.
+- A diagonal shared by two cut faces is listed once.
+- A hidden face that is cut adds nothing to `faces.out`, but its new diagonals are
+  visible and are in `edges.out`.
+
+**The maps.** The value is the source face's handle, which after the call names the last of its
+triangles (§9.5). So the source maps to itself in `face_map.out`. It is a key of
+`face_map_double.out` only if that last triangle is a duplicate, and then maps to itself there too.
+The value is never the older triangle that the duplicate coincides with. Hidden faces are
+included in both maps. A named face that was already a triangle has no entry. BMesh's maps have no
+defined order.
+
+#### Worked example
+
+Faces A, B and C are stored in that order: the quad `0 1 2 3`, the quad `0 1 2 9` and a
+triangle `10 11 12` apart from both. No slot is free, and the call names B, then A, with FIXED quads.
+
+| Step | Face slots afterwards |
+|---|---|
+| A is cut | A = `0 2 3`, B, C, D = `0 1 2` |
+| B is cut | A, B = `0 2 9`, C, D, E = `0 1 2` |
+
+Cutting A creates the edge 0–2, and B reuses it. E has the vertices of D, so E is the duplicate.
+
+- The plain form deletes E and leaves A, B, C and D. The triangle `0 1 2` that is left has A's
+  data.
+- The operator form leaves all five. `faces.out` is A, B, D, E and `edges.out` is the edge 0–2.
+  `face_map.out` holds A → A, B → B, D → A and E → B, and `face_map_double.out` holds E → B.
 
 ---
 

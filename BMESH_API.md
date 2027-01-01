@@ -828,7 +828,9 @@ so their answer is only as current as the caller's last refresh
 - `BM_face_triangulate`: triangulates a face in place. Its n-gon path projects
   in the negated frame of the stored normal
   ([`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md) §3.1;
-  zero-normal behaviour in §7.5).
+  zero-normal behaviour in §7.5). `BM_mesh_triangulate` cuts many faces at once. It projects
+  each n-gon along the normal stored on entry, and deletes the duplicate triangles unless the caller
+  asks for the face maps (§9.6 there).
 - `BM_face_splits_check_legal`: drops candidate splits that fail the legality rule of
   [`CONNECT_VERTS.md`](operators/CONNECT_VERTS.md) §5.2, testing them in the frame of
   the stored normal. It keeps every split of an outline that counts as convex.
