@@ -4870,8 +4870,9 @@ newly-cut vert on its chord, it **projects that vert radially onto a
 sphere** centred at the mesh origin, and the ends of the cut edges with it.
 Feed it a coarse polygonal cage whose corners already sit on (or near) that
 sphere, subdivide every edge, and the inserted verts bulge outward to the
-sphere surface — turning a coarse cage into a finer dome. It is the placement rule behind "subdivide a cube into a
-sphere" and the recursive UV-/ico-sphere refinements.
+sphere surface — turning a coarse cage into a finer dome. It turns a cube into a
+sphere, and [`CREATE_ICOSPHERE.md`](CREATE_ICOSPHERE.md) uses it for every level above 1, in one
+call.
 
 Like §9.1's `smooth`, this is a **placement rule layered on top of §3** —
 it changes *only where the inserted verts land*, never the per-face
@@ -4920,8 +4921,9 @@ Every vert of the §9.0 table is projected:
 - both ends of every input edge.
 
 A corner on no input edge stays where it is. An input corner on the sphere of
-radius `smooth` is projected onto itself, so a cage built on the sphere, as the
-primitive constructors build it, keeps its corners. A corner off the sphere moves
+radius `smooth` is projected onto itself, up to rounding, if `smooth` is positive. With a
+negative `smooth` it goes to the opposite point. The icosahedron of
+[`CREATE_ICOSPHERE.md`](CREATE_ICOSPHERE.md) §2.1 is slightly inside the sphere, so its corners move. A corner off the sphere moves
 onto it: with `smooth = 1.5`, a cut edge's end at `(1.3, 1.2, 1.0)` goes to
 `(0.960, 0.886, 0.738)`.
 
