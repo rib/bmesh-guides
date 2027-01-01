@@ -29,9 +29,8 @@ It is closely related to two operators already documented:
 
 This guide develops the **foundational core**: `cuts = 1`, no smoothing
 (`smooth = 0`), no profile shape, default (`LINEAR`) interpolation. The
-smoothing / profile / interpolation parameters and `cuts ≥ 2` are surveyed
-in §6 for completeness and tracked as separate parity rows, but the core
-algorithm they modify is the skeleton documented here.
+smoothing / profile / interpolation parameters and `cuts ≥ 2` are in §6 and
+tracked as separate parity rows.
 
 For the per-edge cut this operator leans on, see
 [`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8 (the
@@ -51,7 +50,7 @@ The operator's BMOP parameter surface:
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `edges` | edge set | (required) | One or more **ring edges**. Each selected edge seeds a ring; the ring is traced from it across the quad strip (§3). |
+| `edges` | edge list | (required) | The **rungs** to cut. All of them must be named: the operator does not trace a ring from one of them. Neither the order of the list nor a repeated edge has any effect (§2.2). |
 | `cuts` | int | `1` | Number of new parallel rings to insert between the strip's two rim rings. `cuts = 1` (the core) inserts a single midpoint ring; `cuts = N` inserts `N` evenly-spaced rings (§6.1). |
 | `interp_mode` | enum | `LINEAR` | How the new ring verts are positioned across the strip: `LINEAR` (straight chord), `PATH` (follow the strip's edge path), `SURFACE` (a smoothed surface estimate). The core uses `LINEAR`. Separate parity row (§6.2). |
 | `smooth` | float | `0.0` | Bulge factor applied to the inserted rings — pushes the new rings off the flat chord toward a rounded profile. At `0.0` (the core) the rings stay on the straight chord. Separate parity row (§6.2). |
@@ -60,10 +59,8 @@ The operator's BMOP parameter surface:
 
 The operator emits one output buffer:
 
-- `faces.out` — the new faces created to fill the subdivided strip. As
-  with the other operators' output buffers, downstream consumers may treat
-  this as a set, not an ordered list (per
-  [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)).
+- `faces.out` — every strip face, sliced or not, and every face sliced from one, in
+  storage order. It is empty if no pair was subdivided (§6.4).
 
 For the **core** this guide develops, the relevant parameters are `edges`
 and `cuts` (held at `1`), with `interp_mode = LINEAR`, `smooth = 0`, and
@@ -73,8 +70,8 @@ the profile parameters at their no-op defaults.
 At the operator (BMOP) level the `edges` slot must already contain the
 **full set of rung edges** that make up the ring(s) to cut. The operator
 does *not* auto-trace a ring outward from a single seed edge: handing it one
-interior rung leaves the mesh untouched, because the fill in §4 only fires on
-the strip quads that lie *between two named rungs*. The ring **trace** of
+interior rung leaves the mesh untouched, because only a face with at least two
+named sides is part of a strip (§2.2). The ring **trace** of
 §2.1 — growing the rung set from a seed by the radial-walk-across-quads — is
 the job of the *interactive* tool (BMesh's ring-mode loop walker) that
 *populates* the slot before invoking the BMOP; it is not part of the BMOP
@@ -127,7 +124,10 @@ into a clean new ring running parallel to the two rails.
 
 ### 2.1 How the ring is traced
 
-From one seed ring edge `e`, the operator walks the ring by alternating
+This walk belongs to the tool that fills the `edges` slot (§1). The operator
+does not run it, and finds its strips by the rules of §2.2.
+
+From one seed ring edge `e`, the tool walks the ring by alternating
 two hops, both expressible in the radial-edge cycle *traversals* of
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2 (radial
 cycle traversal) and §6.1 (disk traversal) — the iteration routines over
@@ -169,23 +169,110 @@ BMesh's ring-mode loop walker performs; it is the ring analogue of the
 loop walker bridge-loops uses to flood edge *loops*
 ([`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §3).
 
-### 2.2 Multiple seed edges and ring grouping
+### 2.2 Strip faces, rims and pairs
 
-When several edges are selected, each seeds a ring, but two seeds on the
-same strip trace the **same** ring and must not double-cut it. The
-operator de-duplicates: it groups the rung lists so each distinct ring is
-processed once, regardless of how many of its rungs were selected. Two
-seeds that trace *different* strips produce two independent rings, each
-subdivided on its own. (Resolving the order in which two overlapping or
-adjacent rings are cut is left undefined by BMesh when more than one ring
-is processed; the core single-ring case this guide develops has no such
-ambiguity.)
+The operator works out what to cut from the named edges, before it changes the
+mesh.
+
+**Strip faces.** A face is a strip face if it has three or four corners and at
+least two of its sides are named. The named sides need not be opposite. A triangle
+with two named sides is a strip face, and is sliced like a quad (§4.2). A triangle
+with one named side is not: it gains the cut vertices of that side as corners and
+stays whole. A face with five or more corners is never a strip face.
+
+**Rims.** Every side of a strip face that is not named is a rim edge. The rim edges
+are chained into lists by the discovery rule of
+[`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §3.2, which visits them in storage order and
+can discard a list at a branch vertex. Each list that is kept is a **rim**. On one
+strip of quads the rims are its two rails. §6.2.1 restates the start and direction of
+a list, which set the order of the cuts here.
+
+**Pairs.** The strip between two rims is subdivided as one pair, rim A and rim B:
+
+| Rims | Pairs |
+|---|---|
+| none or one | none. The operator is cancelled and the mesh does not change. |
+| two | one. The rim found first is A. |
+| three or more | For each rim, in the order they are found: go through the edges at the first vertex of its list, in disk order. Each named edge whose other end is on a rim gives the pair of the two rims, unless that pair is already in the list. An end on several rims counts for the one found first. |
+
+With three or more rims, a named edge can join a rim to itself, as every rung of a band with a
+half twist does. That rim is never cut against itself, so an implementation need not list such
+a pair. The strip faces there stay whole. They are still in `faces.out` if another pair is cut
+(§6.4).
+
+A lone quad with all four edges named has no rim edge, so it is not cut. Nor is a
+closed fan of triangles whose spokes are all named, which has one rim.
+
+A pair is subdivided only if every vertex of A has a named edge to a vertex of B, and
+every vertex of B has one to a vertex of A. A vertex on both lists is still
+visited in A's list. As the far end of an edge it counts as B's only. All pairs are tested before the first cut. A pair that fails is skipped. If
+no pair is left, nothing changes and `faces.out` is empty. A strip that turns a corner
+is such a case: a quad whose two named sides meet has an outer corner with no named edge,
+so that corner's rim fails the test and no edge is cut, in the straight parts either.
+
+**The order with several pairs.** The pairs are subdivided one after another, in the
+order they were listed. Strips that share a rim make two pairs that share it, and the
+second is cut on the mesh that the first has changed.
+
+**Which rim is A, with three or more.** BMesh takes as A the rim whose record has the
+lower memory address. Rim A's list sets the order of the cuts (§3.1), so the slots of
+the new elements can change from run to run. The possible results are those of all the
+orders that the addresses can have. Two strips that share no rim give up to two results each.
+Three rims `X`, `Y`, `Z` in two pairs `XY` and `YZ` give up to four, one for each choice
+of A in the two pairs, and fewer if two choices cut in the same order. An
+implementation can take the rim found first as A. That is BMesh's result when the
+records lie in ascending order of address.
+
+With two rims no choice depends on an address, so one strip always gives one result.
+
+### 2.3 Where B's list starts and which way it runs
+
+Before a pair is cut, B's list can be rotated or reversed. A's list does not change. This
+has no effect on the cuts of this pair, which follow A's list alone. It matters for the
+placements of §6.2 and §6.3, and for a later pair in which the same rim is A: B's list
+stays as it was left here.
+
+**One or both lists open.** If the first vertices of the two lists are joined by a named
+edge, B stays as it is. Otherwise B is reversed.
+
+**Both closed.** Let `a0` be A's first vertex. B is rotated to start at `b0`, the far end of
+the first named edge at `a0`, in disk order, whose far end is on B. B then either keeps its
+direction or is reversed with `b0` still first.
+
+The direction depends on the edges near `a0` and `b0`, named or not. A's **run** is the
+longest unbroken series of vertices right after `a0` in A's list that each have an edge to
+`b0` or to the vertex after `b0` in B's list. B's run is defined the same way, with A and B
+exchanged. B is reversed only if both of these hold:
+
+- both runs have at least one vertex;
+- the last vertex of neither run has an edge to the first or last vertex of the other run.
+
+So B keeps its direction whenever a run is empty, even if the two lists run opposite ways.
+On a closed strip, B's direction comes out as follows:
+
+| The lists start | Faces on the two sides of the edge `a0`–`b0` | B |
+|---|---|---|
+| the same way | any | kept |
+| opposed | on the side where A's list leaves `a0`, a triangle with its rim edge on A; on the side where B's list leaves `b0`, a triangle with its rim edge on B | reversed, so it now runs with A |
+| opposed | any others, such as a quad on either side | kept, so it still runs against A |
+
+The table assumes that no edge outside the strip joins the rims near `a0` and `b0`, and that
+the rims are long enough for the two runs not to meet on the far side.
+
+On a closed band of quads B is therefore never reversed, and its own seed edge decides its
+direction (§6.2.1). For example, take three closed rails `0–3`, `4–7` and `8–11`, whose rungs
+join `i` to `i + 4`. Suppose A's list is `[0, 3, 2, 1]` and the middle rail's is `[5, 6, 7, 4]`. The
+middle rail is rotated to `[4, 5, 6, 7]` and keeps its direction. If it is rim A of the next
+pair, that pair's rungs are cut in the order `7–11`, `6–10`, `5–9`, `4–8` (§3.1).
+
+An edge between the vertices right after `a0` and `b0` does not by itself keep B's
+direction. It counts only if one of them is also the last of its run.
 
 ---
 
 ## 3. Phase one — cut every rung
 
-With the ring's rungs in hand, phase one splits **each rung** into
+Phase one splits **each rung** between the two rims of a pair into
 `cuts + 1` equal segments, exactly as `subdivide_edges` does
 ([`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3). For the core (`cuts = 1`)
 each rung `e = {a, b}` is split once at its midpoint:
@@ -231,6 +318,54 @@ of the rung's two endpoints at `t = 0.5`, the same two-source-linear rule
 is measured from the rung's second stored endpoint, which decides what a layer
 that does not interpolate holds (§6.1.1).
 
+### 3.1 Which edges are cut, and in what order
+
+For one pair, go along rim A's list from its first vertex to its last. At each vertex go
+through its disk from the disk anchor. Every edge whose other end is on rim B is added
+to the cut list, unless it is there already.
+
+- An edge need not be named. An unnamed edge that joins the two rims is cut as well,
+  whether it is a wire edge or a side of a face outside the strip. That face
+  gains the cut vertices as corners.
+- A named edge that does not join the two rims of any pair is not cut. This is so for a
+  rung with no other named side on either of its faces.
+- A vertex on both lists is still visited in A's list. As the far end of an edge it
+  counts as B's only.
+
+Each time an edge is added, the strip faces on it are added to the **slice list**, in
+radial order from the edge's radial entry
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5), unless they are there
+already. For a later pair, a piece cut from a strip face by an earlier pair is a strip
+face too.
+
+**Both lists are then worked through backwards.** All edges of the pair are cut first,
+from the last in the cut list to the first. Then the faces are sliced, from the last in
+the slice list to the first. So on an open strip the cuts run from the end of A's list
+to its start.
+
+```text
+   three quads, faces made as (0,1,5,4), (1,2,6,5), (2,3,7,6), cuts = 2
+
+   rim A's list        [3, 2, 1, 0]       (earliest rim edge 0-1, stored from 0 to 1)
+   cut list            3-7, 2-6, 1-5, 0-4
+   slice list          face 2, face 1, face 0
+
+   edges cut           4-0      1-5      2-6      3-7      (stored ends, first to second)
+   new vertices        8, 9     10, 11   12, 13   14, 15   (8 next to 0, 10 next to 5)
+   faces sliced        face 0, face 1, face 2
+```
+
+The cuts of one edge are made from its second stored end, one after another (§6.1.1).
+Each makes one vertex and one edge. The cut edge keeps its slot and its first stored end,
+and its second end becomes the last new vertex. The first new edge is stored from the
+old second end to the first new vertex, and each later one from the vertex before to the
+new one. In the example, edge `4-0` becomes `4-9`, and the new edges are `0-8` and `8-9`.
+Every other result of the cut follows
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.1.
+
+New elements take slots as that order makes them, free slots first
+([`../BMESH.md`](../BMESH.md) §3, *Storage order*).
+
 ---
 
 ## 4. Phase two — fill the strip with the new ring
@@ -261,7 +396,7 @@ opposite-edge case of `subdivide_edges` makes
 - the "A-side" quad `{a_i, a_{i+1}, m_{i+1}, m_i}`, and
 - the "B-side" quad `{m_i, m_{i+1}, b_{i+1}, b_i}`.
 
-Applying this to every strip quad in ring order stitches the midpoints
+Applying this to every strip quad stitches the midpoints
 `m_0, m_1, m_2, …` into a continuous new ring (the connecting edges
 `m_i–m_{i+1}` are the new ring's edges), splitting each strip quad into an
 A-side and a B-side quad. The strip of `k` quads becomes a strip of `2k`
@@ -277,8 +412,8 @@ quads, with the new ring running down the middle:
    b0 ─── b1 ─── b2 ─── b3
 ```
 
-The new faces (A-side and B-side quads) are what the operator returns in
-`faces.out`. Each fill quad inherits its source strip quad's per-face
+The A-side and B-side quads are what the operator returns in
+`faces.out`. One of each two is the source quad's own face (§4.2). Each fill quad inherits its source strip quad's per-face
 customdata verbatim (the one-source-per-fragment copy, like
 [`DUPLICATE.md`](DUPLICATE.md) §4 and
 [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §7.2); the new connecting edge
@@ -306,6 +441,66 @@ itself, `k` rungs, `2k` rail verts), the ring is a closed cycle:
 The difference from the open case is the wrap-around connecting edge that
 closes the new ring, and that the closed strip has one fewer rung than an
 open strip of the same quad count.
+
+A strip triangle adds as many edges and faces as a strip quad. In an open strip of `k`
+strip faces, quads and triangles together, `k + 1` rungs are cut, and the counts above hold.
+
+### 4.2 Slicing one face
+
+This rule covers every strip face, triangles included, and every number of cuts.
+
+Scan the sides of the face from its first corner. The first rim edge found is where the
+slicing starts. On a strip quad this is the rail edge that starts at the face's first corner or at
+the corner after it, so the first corner decides which rail the slicing starts from.
+Rim A plays no part. If the face has no rim edge, it is not sliced. If a rim edge was cut,
+only the piece in its old slot is still a rim edge.
+
+Let `l` be the corner at which that side starts. Each split cuts off a four-corner row:
+the side at `l`, with the corner before it and the corner after it. The new edge runs
+from the corner before `l` to the corner two after `l`. The row keeps the slot of the
+face that was split, and the rest is the new face. The next split starts from the new
+edge's side of the new face. Slicing ends after `cuts` splits, or earlier when the face
+to split has fewer than five corners.
+
+Each split is a split-face-make-edge
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3) whose `l_a` is the
+corner before `l` and whose `l_b` is the corner two after `l`. It makes one edge and one
+face. The edge is always a new one, even if an edge already joins the two vertices, and is
+stored from the vertex of `l_a` to that of `l_b`.
+
+On a strip quad or triangle with two cut sides, the source face keeps its slot as the row
+next to the side where the slicing started. Each split gives a new face, which keeps the next row and hands the
+rest on. The last new face is the row at the far side. On a strip triangle the rows are
+quads, and the last one is the triangle at the apex.
+
+```text
+   slicing (v, w, x, y) from its side v-w, N = 3
+
+   v ───── w       row 1: the source face
+   p1 ──── q1      split 1: edge p1-q1, new face
+   p2 ──── q2      split 2: edge p2-q2, new face
+   p3 ──── q3      split 3: edge p3-q3, new face
+   y ───── x       row 4: the face made by split 3
+
+   row 2 is the face made by split 1, and row 3 the one made by split 2
+```
+
+**First corners.** They follow from the first-loop table of
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3. With the names above,
+`p0` for `v`, `q0` for `w`, and `N` cuts, each row listed from its first corner is:
+
+| First corner of the source face | Row `i`, `1 ≤ i < N` | Row `N` | Last row |
+|---|---|---|---|
+| `v` | `(p[i-1], q[i-1], q[i], p[i])` | the same form | `(p[N], q[N], x, y)` |
+| `y`, the corner before `v` | `(q[i], p[i], p[i-1], q[i-1])` | `(p[N], p[N-1], q[N-1], q[N])` | `(y, p[N], q[N], x)` |
+
+A triangle `(v, w, z)` with its apex at `z` has one rim edge, so its first corner can be any of the three:
+
+| First corner | Row `i`, `1 ≤ i < N` | Row `N` | Last row |
+|---|---|---|---|
+| `v` | `(p[i-1], q[i-1], q[i], p[i])` | the same form | `(p[N], q[N], z)` |
+| `w` | `(q[i-1], q[i], p[i], p[i-1])` | the same form | `(q[N], z, p[N])` |
+| `z` | `(q[i], p[i], p[i-1], q[i-1])` | `(p[N], p[N-1], q[N-1], q[N])` | `(z, p[N], q[N])` |
 
 ---
 
@@ -335,11 +530,10 @@ needs tolerances.
 
 ---
 
-## 6. Deferred parameters (survey)
+## 6. Parameters beyond the core and `faces.out`
 
-The parameters below are surveyed for completeness and tracked as separate
-parity rows. The core algorithm (§2–§5) is the skeleton they modify; none
-is distilled to implementable depth here.
+The parameters below are tracked as separate parity rows. The core algorithm
+(§2–§5) is the skeleton they modify.
 
 ### 6.1 `cuts ≥ 2` — multiple inserted rings
 
@@ -419,7 +613,7 @@ The dotted horizontals are not yet edges — phase two stitches them in.
 #### 6.1.2 Phase two — fill the band with `N` parallel rings
 
 Phase two processes each strip quad `Q` between consecutive rungs
-`e_i` and `e_{i+1}`. After the multi-cut, `Q` is a `(2N + 2)`-gon: it
+`e_i` and `e_{i+1}`. After the multi-cut, `Q` is a `(2N + 4)`-gon: it
 keeps its 4 original corners and picks up `N` midpoints on *each* of its
 two bounding rungs — both `e_i` and `e_{i+1}` are multi-cut, so the gon
 order tracks both rungs' cuts: `4 + 2N` corners. Its loop cycle reads
@@ -445,25 +639,25 @@ the split-face-make-edge Euler operator
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8)
 applied to the two corners `m_i^j` and `m_{i+1}^j`.
 
-Each cut peels one quad row off `Q`. Carving them in order from the
-A-rail toward the B-rail turns the `(2N + 2)`-gon into `N + 1` quads
-stacked across the strip:
+Each cut peels one quad row off `Q`, from the rail where the slicing starts
+(§4.2) toward the other. This turns the `(2N + 4)`-gon into `N + 1` quads
+stacked across the strip. Here it starts at rail A:
 
 ```
    after the N = 2 fill of one strip quad:
 
    a_i ──── a_{i+1}      ┐
-   │          │         │  row 0  (A-side quad)
+   │          │         │  row 1  (A-side quad)
    m_i^1 ── m_{i+1}^1    ┘
    │          │         ┐
-   │          │         │  row 1  (middle quad)
+   │          │         │  row 2  (middle quad)
    m_i^2 ── m_{i+1}^2    ┘
    │          │         ┐
-   b_i ──── b_{i+1}      │  row N  (B-side quad)
+   b_i ──── b_{i+1}      │  row 3  (`N + 1`, B-side quad)
                         ┘
 ```
 
-Applying this to every strip quad in ring order stitches the `N`
+Applying this to every strip quad stitches the `N`
 midpoint families into `N` continuous cut rings (the connecting edges
 `m_i^j–m_{i+1}^j` are the `j`-th ring's edges) and splits each strip
 quad into `N + 1` quads. A strip of `k` quads becomes a band of
@@ -475,10 +669,8 @@ one-source-per-fragment copy §4 uses — and each new connecting edge and
 its loops take copied/default attributes the way any split-face-make-edge
 new edge does.
 
-The order in which the `N` cross-cuts are carved within a quad, and
-which fill quad keeps the source quad's face identity, are construction
-artefacts the canonical comparison tolerates (§7); what is pinned is the
-*set* of `(N + 1)·k` fill quads and the `N` aligned cut rings.
+The order of the `N` splits, the face that keeps the source quad's slot and
+the first corner of each row are in §4.2. The order of the quads is in §3.1.
 
 #### 6.1.3 Element-count deltas (`cuts = N`)
 
@@ -610,8 +802,8 @@ short-sum cases below:
 
   [`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §3.3 gives the order of the two sums, the
   multiplication by the reciprocal of the total weight, and the zero-weight case.
-  Here the centres are computed for each pair of rims, on the lists below after B's
-  has been put in step with A's. The order matters because the reconciliation below
+  Here the centres are computed for each pair of rims, on the lists below, after §2.3
+  has rotated or reversed B's. The order matters because the reconciliation below
   tests a sign against `center_A − center_B`: a normal that is perpendicular to it
   up to rounding can flip.
 - **Normal.** The Newell sum of the ring's list
@@ -631,16 +823,16 @@ direction gives the normal its sign, and its first vert decides the rounding.
    `s0`, `s1`, a closed ring's list starts at `s0`, runs away from `s1` and ends at
    `s1`. An open ring's list runs from the end on `s1`'s side, through `s1` and then
    `s0`, to the end on `s0`'s side.
-2. Rail B's list is rotated or reversed to be in step with A's, which does not
-   change. On a strip of quads, the vert at each position of B's list is then the
-   far end of the rung at the same position of A's, so B's own seed edge has no
-   effect.
+2. Rail B's list is then rotated or reversed by §2.3. A's does not change.
+   - On an open strip of quads, the vert at each position of B's list is then the far
+     end of the rung at the same position of A's. B's own seed edge has no effect.
+   - On a closed band of quads, B's list starts at the far end of a rung at A's first
+     vert but keeps its own direction. B's seed edge decides that direction, so B's
+     list can run against A's.
 
-With more than two rims, each connected pair of rims is processed once. The pairs
-are collected by taking the rims in discovery order and, for each, the rungs around
-its list's first vert, so their order is deterministic. Which rim of a pair is A and
-which is B depends on where the two lists lie in memory. A list that was rotated or
-reversed as B for one pair stays so for the next.
+With more than two rims, §2.2 gives the pairs, their order and which rim is A. That
+last choice can change between runs in BMesh. A list that was rotated or
+reversed as B for one pair stays so for the next (§2.3).
 
 ```
    open strip, faces created (0,1,4,3) then (1,2,5,4); rungs 0-3, 1-4, 2-5
@@ -701,6 +893,12 @@ above. List A is `[2, 1, 0]`, so `normal_A` is `(0, 0, 1)` and stays so. B is
 straight and takes the second sum. With `cuts = 1` and `smooth = 0`, PATH puts
 the middle rung's vert at `z = -0.354`. Walking the rail the other way gives
 `+0.354`.
+
+The same happens to both rails of a flat closed band. Each normal is then `(0, 0, 1)` or
+`(0, 0, -1)` by the direction of its own list, and on a band of quads the two lists can run
+opposite ways. Storing one edge of rail B from its other end then changes the shape of the
+centre path. On a flat band of five quads with rails of radius about 2 and 2.5 and centres
+about 0.8 apart, cut once with `smooth = 0`, it moved a vert by 2.5.
 
 ```
    strip seen edge-on, bending along its length:
@@ -1648,52 +1846,65 @@ profile shaping it does not, since LINEAR reads no face normals.)
 
 ### 6.4 `faces.out` output slot
 
-The new fill faces are emitted in the `faces.out` buffer for selection
-flush. It is BMOP-framework plumbing, not part of the algorithm proper,
-and depends on a capturing FFI variant. Deferred row.
+`faces.out` lists, in the mesh's storage order
+([`../BMESH.md`](../BMESH.md) §3, *Storage order*), all strip faces (§2.2) and all faces
+that slicing made from them. A strip of `k` faces gives `(cuts + 1)·k`. The order in which the faces were made
+does not matter. On a mesh with free slots a new face can come before the faces that
+were there.
+
+A strip face that was not sliced is listed too, for instance one with no rim edge, or one
+between two rims whose pair was skipped. If no pair was subdivided, the list is empty.
 
 ---
 
 ## 7. Equivalence and testing
 
-Two subdivide-edge-ring implementations are compatible if, for every
-`(edges, cuts)` tuple and every input mesh, the post-subdivide meshes are
-**isomorphic per [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
+Two subdivide-edge-ring implementations are compatible if they give the same mesh in the
+same storage for every input. The slot of every vertex, edge and face, the stored ends of
+every edge, the disk and radial cycles, each face's first corner and the order of
+`faces.out` all follow from the input by §2.2, §2.3, §3.1, §4.2 and §6.4. A test compares them
+by slot. Isomorphism ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)) is the weaker test
+of the topology alone.
 
-- **Fill-face identity reshuffling.** Which fill quad keeps the original
-  strip quad's identity, and the order of the `faces.out` buffer, depend
-  on the ring-walk start rung and split order. The canonical comparison is
-  tolerant of face/edge identity reshuffling; what is pinned is the *set*
-  of fill quads (their corner rings) and the cut-ring vert positions.
+With three or more rims, BMesh's choice of rim A follows memory addresses (§2.2), so its
+result is not fixed. A test there lists the results BMesh can have and requires one of
+them, by slot. It can get them from BMesh by choosing the addresses of the rim records:
+free blocks of a record's size in a chosen order just before the call.
 
-- **Ring-walk start and direction.** The seed rung and the direction the
-  ring walk proceeds are construction artefacts. Because the fill is the
-  same straight cross-cut on every strip quad regardless of which rung
-  seeded the walk, both backends produce the same cut ring; the canonical
-  form is tolerant of the residual ordering differences.
-
-- **Floating-point determinism on cut positions.** Core cut verts are a
-  single lerp at `t = 0.5`; for `interp_mode = LINEAR`, `smooth = 0` the
-  result is bit-stable up to the canonical position quantum. The
-  non-linear interp modes and the `smooth` profile introduce
-  trig/tangent math and need tolerances.
+Positions are compared with a tolerance. Core cut verts are a
+single lerp at `t = 0.5`; for `interp_mode = LINEAR`, `smooth = 0` the
+result is bit-stable up to the canonical position quantum. The
+non-linear interp modes and the `smooth` profile introduce
+trig/tangent math and need tolerances.
 
 Strong A/B cases to cover (building on the fixtures in
 `bmesh-compat-tests/src/fixtures.rs`):
 
 - **Open quad strip, single ring, `cuts = 1`.** A `1 × k` strip of quads,
-  one rung selected. Pins the §2 ring trace (boundary termination at both
-  ends), §3 per-rung midpoint, and §4 straight-cross fill: `k` strip quads
+  every rung named. Pins the two rims of §2.2, §3 per-rung midpoint, and §4 straight-cross fill: `k` strip quads
   → `2k` quads, the new ring running down the middle. This is the
   foundational scaffold.
 
 - **Closed quad band, single ring.** A band of quads closing on itself,
-  one rung selected. Pins the §2.1 cycle-closure termination and the
+  every rung named. Pins two closed rims and the
   wrap-around connecting edge of §4.1.
 
 - **Strip ending at a non-quad.** A quad strip capped by a triangle or
-  n-gon. Pins the §2.1 non-quad termination (the ring stops at the
-  non-quad's rung).
+  n-gon, with only the shared side named. Pins that the cap is not sliced (§2.2).
+
+- **Strip with a triangle that has two named sides.** At the end of the strip, and
+  between two quads with its apex on either rail. Pins §4.2 for triangles, and the cut
+  order of two rungs at one vertex of rim A (§3.1).
+
+- **An unnamed edge between the rails, and a named edge outside every pair.** The first
+  is cut and the second is not (§3.1).
+
+- **Storage order.** Faces starting at each corner, rail edges stored in another order
+  and from the other end, rungs stored in both directions, and a mesh with free slots.
+  Pins §3.1, §4.2 and §6.4 by slot.
+
+- **Two separate strips, and two strips that share a rail.** Pins the pairs of §2.2. With
+  two strips, BMesh can give up to four results.
 
 - **`interp_mode = PATH` / `SURFACE` on a non-planar strip.** Both modes
   are positions-only and must be pinned *position-sensitively* against the

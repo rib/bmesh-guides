@@ -1158,9 +1158,11 @@ its Euler-operator core:
     the per-rung midpoint split (§3, reusing the split-edge-make-vert Euler
     operator), the straight-cross strip fill (§4, one face-split per strip
     quad), the chord-midpoint ring geometry (§5), and the open/closed
-    element-count deltas (§4.1). The `cuts ≥ 2` multi-ring band,
-    `interp_mode` PATH/SURFACE, the `smooth` / `profile_*` bulge, and the
-    `faces.out` slot are surveyed as **deferred parity rows** (§6). Cross-links
+    element-count deltas (§4.1). It gives the rules that fix where each new
+    element is stored: the strip faces, rims and pairs (§2.2), the order of
+    the cuts (§3.1), the slicing of one face (§4.2), and `faces.out` (§6.4).
+    The `cuts ≥ 2` multi-ring band, `interp_mode` PATH/SURFACE and the
+    `smooth` / `profile_*` bulge are in §6. Cross-links
     [`SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) (the shared per-edge
     cut + the §5.2-opposite straight cross-cut),
     [`BRIDGE_LOOPS.md`](operators/BRIDGE_LOOPS.md) (the band-fill machinery,
