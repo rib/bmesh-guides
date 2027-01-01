@@ -2283,6 +2283,32 @@ Creation and destruction must keep the structure consistent at all times.
   default-initialises the attribute block (§9), and splices the element into the
   cycles it belongs to.
 
+  **Default values.** The default belongs to the layer's type. It is the same for a
+  vertex, an edge, a corner and a face, and the layer's name and role do not change it:
+
+  | Layer type | Default |
+  |---|---|
+  | Byte colour | white with full alpha: 255 in all four channels |
+  | Float colour | white with full alpha: 1.0 in all four channels |
+  | Quaternion, 4×4 matrix | the identity |
+  | Float, float vector (UVs included), 8-bit and 32-bit integer, integer vector | 0 |
+  | Boolean | false |
+  | String | empty |
+
+  Every element created without an example gets these values. A layer added to a mesh
+  gives them to the elements that are already there. An implementation that fills new
+  attribute blocks with zero bytes therefore gets colours, quaternions and matrices
+  wrong.
+
+  > **Test status.** BMesh was run for byte and float colour on all four kinds of
+  > element, both for a layer added to existing elements and for elements made later.
+  > The rows for quaternions, matrices and integer vectors are from reading.
+  > `colour_layer_default.rs` in `bmesh-compat-tests` has the two colour types on
+  > elements made in fresh and in used slots, on a layer added later, on copies into
+  > another mesh, and after eight operators.
+  > `grid_fill_new_edges_and_faces_start_white_in_a_colour_layer` has them after
+  > grid fill.
+
   **Create-from-example.** Default-initialisation of the block is the *no-example*
   case. Every creation primitive also accepts an optional **example element of the
   same domain**, and when one is given the new element's attribute block is a

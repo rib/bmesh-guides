@@ -62,12 +62,10 @@ from another.
 
 Because create-vert takes **no example vertex**, every per-vertex customdata
 layer the mesh carries is initialised to that layer's **default value** on the
-new vertex — the same zero/identity fill a layer reports for an element that has
-never been written. Concretely:
+new vertex. [`BMESH.md`](../BMESH.md) §13 lists them by type:
 
 - A float layer reads back `0.0`, an integer layer `0`, a vector layer the zero
-  vector, a colour layer its layer-defined default — whatever the layer's
-  "unset" value is.
+  vector, and a byte or float colour layer white with full alpha.
 - The cached vertex **normal** is initialised to the zero vector `(0, 0, 0)`.
   A loose vertex has no incident faces to average, so it has no meaningful
   geometric normal until it is wired into geometry; the zero vector is the

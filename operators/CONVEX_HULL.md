@@ -631,7 +631,7 @@ for each triangle that was **not** skipped by the reuse pass (§5):
    geometry's *look* — per-face appearance from one example neighbour, per-corner
    appearance stitched edge-by-edge from whatever faces lie across its edges — so
    the hull surface takes on the appearance of the geometry it abuts rather than
-   carrying default/zero customdata. That abutting geometry is often one of the
+   carrying default customdata. That abutting geometry is often one of the
    operator's own *input* faces (the example criterion in §6.1 accepts any face
    that is an input face or simply not yet flagged hull-output, not only external
    surrounding faces), so "blend into the existing mesh" covers both blending

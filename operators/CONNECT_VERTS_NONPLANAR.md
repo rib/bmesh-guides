@@ -430,8 +430,8 @@ pre-pass already pin
   each surviving corner onto whichever half it lands on; the two new corners
   created at the diagonal's endpoints (one on each half) inherit from the
   corresponding parent corner at that vertex, per SFME's loop-data rule.
-- **The new edge** carries default/zeroed per-edge customdata (it is a fresh
-  interior edge), exactly as a connect-verts chord does.
+- **The new edge** has the default per-edge customdata
+  ([`BMESH.md`](../BMESH.md) §13; it is a fresh interior edge), exactly as a connect-verts chord does.
 
 Because the recursion applies SFME repeatedly, the customdata of a leaf piece is
 the parent face's customdata threaded through one SFME per cut on its path —

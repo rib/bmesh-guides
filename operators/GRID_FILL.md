@@ -61,15 +61,15 @@ At the operator (BMOP) level grid-fill takes one element buffer and three knobs:
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
 | `edges` | edge set | (required) | The edges that delimit the fill. Treated as an undirected set: the operator runs edge-loop discovery over them and requires the result to be **exactly two open edge loops** (§3). These are the two *opposing* sides of the grid; the other two sides (the **rails**) are discovered automatically from the surrounding mesh, not taken from this set. |
-| `mat_nr` | int | `0` | The material index stamped onto every quad the operator creates (§7). |
-| `use_smooth` | bool | `false` | When set, each created quad is flagged smooth-shaded; otherwise flat. A per-face attribute only — it does not change topology (§7). |
+| `mat_nr` | int | `0` | The material index of every face the operator creates, whatever its neighbours have (§7.3). |
+| `use_smooth` | bool | `false` | When set, every new face is smooth-shaded. When clear, a new face has the shading of the bordering face that it takes its data from, or is flat if there is none (§7.3). |
 | `use_interp_simple` | bool | `false` | Selects how the **interior** grid vertices are positioned (§5). When clear (default), positions come from a transform-based blend of the two side loops that follows their shape. When set, positions come from a simple bilinear weighting of the four boundary sides. Only affects interior-vertex *coordinates*, never topology. |
 
 The operator emits one output buffer:
 
 | Output | Type | Contents |
 |---|---|---|
-| `faces.out` | face set | Every **new** quad the operator created — `(cols−1) × (rows−1)` of them for a `cols × rows` vertex lattice (§7). |
+| `faces.out` | face set | Every new face: one for each of the `(cols−1) × (rows−1)` cells of a `cols × rows` lattice, less one in the case of §3.4 where a cell has no face. |
 
 There is **no `normal` parameter** (unlike triangle-fill): grid-fill never
 projects onto a plane. Winding is settled from a vote over the four boundary
@@ -150,8 +150,8 @@ The operator is additive over the perimeter and creates only the interior:
   `0 < y < rows-1` is a **new** vertex, positioned by interpolation (§5). There
   are `(cols−2) × (rows−2)` of them.
 - **One quad is created per lattice cell.** There are `(cols−1) × (rows−1)`
-  cells; each becomes a quad face spanning its four corner vertices, stamped with
-  `mat_nr` and optionally the smooth flag, wound consistently (§4.2).
+  cells; each becomes a quad face spanning its four corner vertices. All are wound
+  the same way (§4.2), and §7 gives their data.
 
 The radial-cycle consequence: each interior lattice edge ends up with the two
 quads flanking it on its radial cycle (manifold interior); each perimeter edge
@@ -208,10 +208,11 @@ rails) fails exactly here.
 
 ### 3.3 Endpoint correspondence and the flip
 
-The grid needs corner `grid[0][0]` (A's start, B's start, both rail starts) to be
-unambiguous, so A's two endpoints must be matched to B's two endpoints
-*consistently* with the rails that were found. The operator tries the natural
-pairing first and falls back to the swapped pairing:
+Side A and the left rail start at the same corner, `grid[0][0]`. Side B starts at
+the other end of the left rail, `grid[0][rows-1]`, and the right rail starts at the
+other end of side A, `grid[cols-1][0]`. So each end of A must be paired with the end
+of B that a rail leads to. The operator tries the natural pairing first and falls
+back to the swapped pairing:
 
 1. **Try `a_first → b_first` and `a_last → b_last`.** If both rail paths exist,
    the rails are `rail_left` (from `a_first` to `b_first`) and `rail_right` (from
@@ -275,36 +276,33 @@ case.
 **Phase 2 — collapse the scaffold back out.** The scaffold vertices are not wanted
 in the final mesh. After the quads are built, each scaffold vertex is removed by
 **collapsing** it into an adjacent perimeter vertex on the same side (an
-edge-collapse that merges the two endpoints into one). This restores the
-perimeter to exactly its original vertex set — *no scaffold vertex survives* — and
-the side's original vertex count is recovered.
+edge-collapse that merges the two endpoints into one). The member gets back its
+original vertex count and positions. §3.4b says which vertices and edges remain.
 
 **The collapse direction is determinate, and keyed to the lattice — not to
-geometry.** Which of the two endpoints survives a scaffold collapse is *not* a
-free choice and must *not* be left to the iteration order in which the scaffold
-vertices happen to be visited. Both endpoints of a scaffold's collapse edge are
-geometrically valid merge targets — on a symmetric frame they yield equally valid
-(but topologically *different*) quad/triangle partitions — so an implementation
-that merges toward "whichever endpoint a hash-set walk reaches first" produces
-**non-deterministic** output and will not match BMesh. The anchor BMesh uses is
-the **lattice origin** `grid[0][0]` corner (§4.1), reached by walking the member
-in increasing index along its own axis (`x` for a side, `y` for a rail) from that
-corner outward:
+geometry.** Which of the two endpoints survives a scaffold collapse is *not* a free
+choice and must *not* be left to the iteration order in which the scaffold vertices
+happen to be visited. Both endpoints of a scaffold's collapse edge are geometrically
+valid merge targets — on a symmetric frame they yield equally valid (but
+topologically *different*) quad/triangle partitions — so an implementation that
+merges toward "whichever endpoint a hash-set walk reaches first" produces
+**non-deterministic** output and will not match BMesh. The anchor is the member's
+own start, its slot 0: `grid[0][0]` for side A and the left rail, `grid[0][rows-1]`
+for side B, `grid[cols-1][0]` for the right rail (§3.3). Walk the member from there
+in increasing index:
 
 - *Which* segment a scaffold subdivides is fixed by the member's original vertex
   count — an even-distribution schedule that spreads the inserts across the
-  segments, walked from the origin end. It does not depend on input ordering or
+  segments, walked from the member's start. It does not depend on input ordering or
   vertex positions.
 - The surviving endpoint of each scaffold's collapse is likewise a function of
-  that schedule, walked from the origin end, never of enumeration order. For the
+  that schedule, walked from the member's start, never of enumeration order. For the
   **minimal single-scaffold expansions** this guide pins (a member grown by
   exactly one vertex, §3.4 worked checks), the scaffold collapses into its
   segment's **origin-ward (lower-index) endpoint** — the one reached first when
-  walking from `grid[0][0]`. (When a member must grow by **more than one** vertex
-  the per-scaffold survivor follows an alternating rule along the walk and the
-  scaffold's *position* is not the segment midpoint; **§3.4a** pins that
-  non-minimal behaviour at implementable depth, including where it currently
-  diverges from an even-subdivision implementation.)
+  walking from `grid[0][0]`. (When a member grows by more than one
+  vertex, the survivor follows an alternating rule along the walk. A scaffold is always
+  put on its survivor, never at the segment midpoint. §3.4a gives the whole rule.)
 
 A loopmesh implementation must therefore decide each collapse survivor from the
 fixed lattice index assigned by that schedule, *not* from the order in which it
@@ -317,8 +315,12 @@ whose corner it removed; it *degenerates that quad into a triangle*. When a
 scaffold vertex on the shorter side merges into its neighbour, the lattice cell
 that had used the scaffold vertex as one corner loses that corner, and the
 neighbour vertex it merged into is now shared by that cell **and** the adjacent
-cell. The result is a **fan**: a single vertex on the shorter side becomes the apex
-of one or more triangles, each spanning a single edge of the longer side as its
+cell. In that face, the corner that goes is the one that starts the collapsed edge,
+going round the face. The corner at the end of the edge stays, with the values that
+§7.2 gave it. A cell at a corner of the lattice can lose two corners, when a side and
+a rail both have a scaffold on that corner. It then has no face.
+
+The result is a **fan**: a single vertex on the shorter side becomes the apex of one or more triangles, each spanning a single edge of the longer side as its
 base. (The longer side is never subdivided, so adjacent lattice columns map to
 genuine longer-side vertices one edge apart — a degenerated cell takes exactly one
 longer-side edge as its triangle base, with the shared shorter-side vertex as the
@@ -360,16 +362,16 @@ vertices remain even though the mismatched axis's scaffold collapses.
 > emit a pure quad grid.
 
 > **Worked check (mismatched rails, 2-vs-3, single-edge sides).** Equal single-edge
-> opposing sides with a left rail of 2 vertices opposing a right rail of 3 fills
-> to **one quad and one triangle** — the rail axis is equalised the same way. The
+> opposing sides with a left rail of 2 vertices opposing a right rail of 3 fills to
+> **one quad and one triangle** — the rail axis is equalised the same way. The
 > shorter (left) rail has a single segment, `grid[0][0]–grid[0][1]`, so the lone
 > scaffold subdivides *that* segment, and by the deterministic collapse rule it
 > merges into the segment's origin-ward endpoint — the lattice **origin corner**
-> `grid[0][0]`, **not** the far corner `grid[0][rows-1]`. This is the corner the
-> two grid sides anchor at (`grid[0][0] = grid[x=0][y=0]`), and it is fixed by the
-> lattice addressing, not by which corner is geometrically "lower": on a
-> vertically symmetric frame both corners give a valid 1-quad-plus-1-triangle
-> fan, and only the origin-ward choice matches BMesh.
+> `grid[0][0]`, **not** the far corner `grid[0][rows-1]`. This is the corner where
+> side A and the left rail start (§3.3), and it is fixed by the lattice addressing,
+> not by which corner is geometrically "lower": on a vertically symmetric frame both
+> corners give a valid 1-quad-plus-1-triangle fan, and only the origin-ward choice
+> matches BMesh.
 >
 > So the **bottom** lattice cell `(x=0, y=0)` is the one that degenerates. Its
 > four corners are `grid[0][0]` (origin), `grid[1][0]` (bottom-right),
@@ -533,29 +535,45 @@ original-indexed slot).
 Two consequences follow, and they are the whole reason this schedule matters for
 parity:
 
-- For a **single-segment** member (a 2-vertex side or rail) grown by several
-  vertices, every scaffold lands in that one segment and *chains* back onto **one**
-  endpoint — the member's first vertex. The collapsed slot profile is
-  `[m0, m0, …, m0, m1]`: all scaffolds share the first corner as the fan apex, and
-  no non-adjacent duplicate is scattered into the middle. The swap flag still
-  toggles per split, but here it has nothing to alternate *between*: after the first
-  scaffold collapses onto `m0`, every later split subdivides a **zero-length**
-  sub-segment whose two endpoints are *both* `m0` (the scaffold sits on `m0` too),
-  so whichever endpoint the flag selects is `m0` either way and the toggle can never
-  place a survivor anywhere but the first corner. An implementor coding the
-  alternation literally gets the same single-apex profile — the toggle is a no-op
-  once the segment has degenerated. A consecutive-duplicate dedup over each cell's
-  corners (§7) is therefore sufficient to degenerate the right cells; the
-  "alternation" never produces an interior duplicate here. (Worked: `2→5` — one
-  segment `m0 m1` grown by three scaffolds, all chaining onto `m0` — gives the
-  five-slot profile `[m0, m0, m0, m0, m1]`.)
+- For a **single-segment** member (a 2-vertex side or rail), every scaffold lands in
+  that one segment. Up to a target of 7 they are all on the member's first vertex,
+  and the profile is `[m0, …, m0, m1]`. From 8 on, some are on `m1`. Both cases are
+  worked below.
 - For a **multi-segment** member grown by more than one vertex, the swap
   alternation *does* land some scaffolds on a segment's destination-ward
   (higher-index) endpoint, and the even-spread schedule selects *different* segments
   than a per-segment "one-at-a-time from the origin" rule would. This is where a
   naïve even-distribution implementation departs from BMesh.
 
-**Worked schedule (4→6 — the parity target).** Member `m0 m1 m2 m3` (4 vertices, 3
+**Worked schedule (2→5).** Member `m0 m1`, one segment, grown to 5.
+
+- *Doubling pass.* `2·2 = 4 < 5`. The flag starts **set**.
+    - Slot `m0` splits the segment ahead, `[m0, m1]`. Flag **set** → scaffold `a` on
+      `m0`. Toggle → clear. `[m0, a, m1]`.
+    - Slot `m1` is the last, so it splits the segment behind it, `[a, m1]`. That
+      segment has its full length, since `a` is at `m0`. Flag **clear** → the
+      survivor is the neighbouring slot, `a`, so scaffold `b` goes on `a`'s place,
+      which is `m0`. Toggle → set. `[m0, a, b, m1]`.
+    - The end of the pass toggles the flag → **clear**.
+- *Spread pass.* `extra = 1`, `spread_indices(4, 1) = [1]`. Slot `a` splits the
+  segment ahead, `[a, b]`. Flag **clear** → the survivor is `b`. Both ends of this
+  segment are at `m0`, so the flag makes no difference to the position of `c`.
+  `[m0, a, c, b, m1]`.
+- *Survivors.* `c` is on `b`, `b` on `a`, and `a` on `m0`. The profile is
+  **`[m0, m0, m0, m0, m1]`**.
+
+**Worked schedule (2→8).** The doubling pass is the same and leaves `[m0, a, b, m1]`
+with the flag **clear**. Then `extra = 4` and `spread_indices(4, 4) = [0, 1, 2, 3]`:
+
+- Slot `m0` splits `[m0, a]`, flag **clear** → on `a`, at `m0`. Toggle → set.
+- Slot `a` splits `[a, b]`, flag **set** → on `a`, at `m0`. Toggle → clear.
+- Slot `b` splits `[b, m1]`, flag **clear** → on `m1`. Toggle → set.
+- Slot `m1` is the last and splits the segment behind it, flag **set** → on `m1`.
+
+The profile is **`[m0, m0, m0, m0, m0, m1, m1, m1]`**. The fan on a side like this has
+four triangles at `m0` and two at `m1`.
+
+**Worked schedule (4→6).** Member `m0 m1 m2 m3` (4 vertices, 3
 segments) grown to 6.
 
 - *Doubling?* `2·4 = 8` is **not** `< 6`, so the doubling pass does not run; the flag
@@ -574,8 +592,8 @@ segments) grown to 6.
 The two extra scaffolds land on the **first and last** segments and collapse
 **outward** — segment 0 toward its outer-left corner `m0`, segment 2 toward its
 outer-right corner `m3` — precisely because the flag is *set* for the first pick and
-*clear* for the second. An even-per-segment origin-ward rule (loopmesh's current
-`grid_expand_member`) instead puts one scaffold in each of the **middle** segments 1
+*clear* for the second. A rule that gives each segment one scaffold in turn and always
+collapses it towards the origin instead puts one scaffold in each of the **middle** segments 1
 and 2, both collapsing to their lower endpoint, giving `[m0, m1, m1, m2, m2, m3]`.
 Both are valid `min−1`-quad + `|Δ|`-triangle fans with the *same face-length
 multiset*, but the triangles sit on **different cells** (BMesh: the two outer cells;
@@ -647,10 +665,10 @@ profile puts it, not where an even-subdivision profile would.
 > The final topology (3 quads + 1 triangle, one surviving interior vertex) is
 > identical either way; only the interior vertex's *position* distinguishes them.
 
-**The orientation is determined by loop discovery — it is *not* arbitrary.** Which
-physical corner is `grid[0][0]` — and therefore which corner a single-segment fan
-collapses onto — is a **determinate function of how the two side loops are
-discovered**, fixed by quantities any implementation owns. The rule:
+**The orientation is determined by loop discovery — it is *not* arbitrary.**
+Which physical corner is `grid[0][0]` — and therefore which end of a
+single-segment member is `m0` — is a **determinate function of how the two side
+loops are discovered**, fixed by quantities any implementation owns. The rule:
 
 > `grid[0][0] = a_first`, where `a_first` is the far terminus of the side loop that
 > contains the **lowest-indexed marked input edge**, reached by walking that loop
@@ -663,7 +681,7 @@ show why it once *looked* arbitrary but is not:
   edges as a *membership set*: it stamps a mark on each of them, then discards the
   incoming order and **rediscovers** the two loops by scanning the mesh in
   element-index order (§3.1). The array that delimits the fill is never walked, so
-  reversing or permuting it changes the output **not at all**. This is exactly why
+  reversing or permuting it changes the output **not at all**. This is why
   the orientation looked like a free artifact from the call site — the one input a
   caller might perturb has no effect on the result.
 - **(ii) Loop A is the loop that owns the lowest-indexed marked edge.** Discovery
@@ -705,25 +723,76 @@ the order created — matching how the same fixture populates the oracle backend
 those line up (a shared fixture builds both backends in one creation order, as the
 A/B harness does today), the rule lands the apex on the same corner in both; and
 because both backends run the same fixture through the A/B arm, any future drift in
-key assignment or endpoint storage would surface there as a mismatch. A **current,
-concrete** divergence shows the stakes: on a 2-vs-4-sided wire ring, the oracle —
-obeying the rule — lands the fan apex at the bottom-**right** corner, while a
-loopmesh side that overrides discovery with a lowest-vertex-key origin choice lands
-it at the bottom-**left**. That override — not the rule — is the source of the
-mismatch, and adopting the seed-oriented far terminus of this section removes it.
+key assignment or endpoint storage would surface there as a mismatch. An
+implementation that puts the origin at the lowest vertex key instead lands the fan of
+a 2-vs-4-sided wire ring at the bottom-**left** corner, where the rule and BMesh have
+it at the bottom-**right**.
 
-> **Test status.** Two non-minimal A/B arms exercise §3.4a.
-> `grid_fill_unequal_railed_interior_scaffold_position_matches_oracle`
-> (`Fixture::unequal_railed_interior_wire_ring(3, 2, 3)`) pins the surviving
-> interior vertex (§3.4a(c)) — the §3.4a coincident-endpoint scaffold profile lands
-> it at the oracle's position — and is a real cross-backend arm.
-> `grid_fill_unequal_sided_2v4_multi_scaffold_mirror_ambiguous`
-> (`Fixture::unequal_sided_wire_ring(2, 4)`) exercises the single-segment
-> multi-scaffold fan and pins the apex corner. Its divergence is **not** an inherent
-> ambiguity: it is the concrete lowest-vertex-key override described above, and the
-> arm is held `#[ignore]`d pending the loopmesh side adopting this section's
-> seed-oriented discovery rule (after which it un-ignores and is renamed off
-> `_mirror_ambiguous`). Consult the matrix file for the live state.
+> **Test status.** In `op_grid_fill.rs`,
+> `grid_fill_unequal_railed_interior_scaffold_position_matches_oracle` pins the
+> surviving interior vertex of (c), and
+> `grid_fill_unequal_sided_2v4_multi_scaffold_apex_matches_seed_oriented_oracle` pins
+> the corner of a single-segment fan. In `op_grid_fill_corner_data.rs`,
+> `grid_fill_grows_one_edge_onto_both_of_its_ends` checks the 2→8 case.
+
+### 3.4b What remains after the collapse, and where it is stored
+
+A split keeps the member's edge on the side of the new vertex away from the survivor.
+The short edge that it adds runs from the survivor, its first stored end, to the
+scaffold, its second. The collapse removes the scaffold and the short edge. The
+scaffold's other edges pass to the survivor, each at the same stored end as before.
+So, outside the two cases below, every vertex and edge of the input keeps its place in
+storage and its two ends in order.
+
+The edges that the operator adds come after those of the input. They are made with the
+faces, cell by cell in the order of §7.1. For a cell with the corners `c0 c1 c2 c3` in
+the order of §7.1, scaffolds included, look at the pairs `c3 c0`, `c0 c1`, `c1 c2` and
+`c2 c3` in that order. Make an edge for each pair that has none. Its first stored end
+is the one named first here. A pair that collapses makes no edge.
+
+Use the four corners, not those of the triangle that the cell becomes. Take a cell on
+side A whose bottom edge collapses, with the grid in the flipped order. It goes
+`grid[x][0]`, `grid[x][1]`, `grid[x+1][1]`, `grid[x+1][0]`, and the last pair, `c3 c0`,
+is the one that collapses. If neither is there yet, the edge `grid[x][1]` to
+`grid[x+1][1]` comes first and the edge from `grid[x+1][1]` down to the side second.
+Building the triangle directly looks at its closing edge first and swaps the two.
+
+If the corner that goes (§3.4) was the face's first corner, the next one round the face
+becomes the first.
+
+**When the places are not fixed.** BMesh collapses the short edges in an order that
+comes from their memory addresses. That order decides what remains in two cases:
+
+- A split whose survivor is the second stored end of a short edge. It needs a doubling
+  pass, and then a later split between a scaffold and the vertex it is on. Two short
+  edges then end at the same new vertex. Depending on which one collapses first, a
+  scaffold can outlive the vertex of the input.
+- A side and a rail that both have a scaffold on the same corner of the lattice. An
+  interior edge from one scaffold and an interior edge from the other become one, and
+  either can be the one that stays. The vertices are still fixed.
+
+The first case depends only on the two counts:
+
+| Member has | Not fixed when it grows to |
+|---|---|
+| 2 | 5 or more |
+| 3 | 9, 10, and 12 or more |
+| 4 | 11 or more |
+| 5 | 13, and 15 or more |
+| 6 | 15, and 17 or more |
+
+The same frames gave different answers in different runs of the same test program. A
+scaffold that remains is at the same position and has the vertex's layers and flags,
+but it is not selected. The positions, the faces and their order, each face's first
+corner and every corner's values are the same whichever remains. An implementation can
+keep the input's vertices in all cases.
+
+> **Test status.** The `grid_fill_stores_…_in_order` arms compare the places of all
+> vertices, edges and faces, each edge's two ends and each face's first corner. They
+> cover equal spans, sides of 5 and 3 and rails of 5 and 3, in both orders.
+> `grid_fill_growths_whose_places_are_not_fixed` checks the table up to 20 against the
+> test's model of §3.4a, without running BMesh. `grid_fill_corner_data_search` checks on
+> BMesh that the input keeps its places in every frame that the two cases leave out.
 
 ---
 
@@ -813,15 +882,23 @@ The vote is the same coherence idea the rest of the fill family uses
 > hole in a one-cell-thick frame of coherently wound quads
 > (`Fixture::grid_4x4_center_hole_2x2`). All eight perimeter edges border a frame
 > face and each votes `+1`, so the tally is positive and the base order is kept.
-> No arm reaches the flipped order (a tally below zero).
+> In `op_grid_fill_corner_data.rs`,
+> `grid_fill_winding_vote_below_zero_flips_the_order` has ten votes of `−1`, and
+> `grid_fill_winding_vote_of_zero_keeps_the_order` has three of each. A test of the
+> flipped order has to make the lowest side edge before the face on it, and the other
+> way from it. An edge that its face makes is stored the way the face runs it, so
+> reversing the faces also turns the lattice, and the tally stays positive
+> (`grid_fill_winding_vote_with_edges_made_by_their_faces`).
 
 ---
 
 ## 5. Creating the interior vertices (default interpolation)
 
 The interior lattice vertices `grid[x][y]` (with `0 < x < cols-1`,
-`0 < y < rows-1`) are created — this is the only fill in the family that adds
-vertices. Their *positions* are interpolated from the boundary so the grid drapes
+`0 < y < rows-1`) are created row by row: `y` is the outer loop and `x` the inner one.
+On a 4 by 4 lattice the order is `grid[1][1]`, `grid[2][1]`, `grid[1][2]`,
+`grid[2][2]`. The faces go column by column instead (§7.1). This is the only fill in
+the family that adds vertices. Their *positions* are interpolated from the boundary so the grid drapes
 smoothly between the two side loops.
 
 The default (`use_interp_simple = false`) method follows the **shape** of the two
@@ -974,7 +1051,16 @@ interior vertex (see the §6.1 off-center worked check — e.g. at `u = ⅓, v =
 the reciprocal-distance bottom weight is `2/8.5 ≈ 0.235` while the linear form
 gives `¼`).
 
-The face/loop attribute interpolation for the new quads is covered in §7.
+A new vertex starts with no flags, and a vertex layer whose type does not blend keeps
+its default. The new edges take nothing from their neighbours: they have no seam, are
+not sharp or hidden, and every edge layer has its default ([`../BMESH.md`](../BMESH.md)
+§13), which is white in a colour layer. §7 covers the corners and faces.
+
+The operator selects no new element itself. An outermost run then does the selection
+flush ([`../BMESH.md`](../BMESH.md) §6). In vertex select mode it can select new edges
+and faces, and in edge select mode new faces. This follows from the flush rule and the
+operator's `SELECT_FLUSH` flag. The grid-fill arms set no select mode, so none of them
+shows it.
 
 ---
 
@@ -1030,9 +1116,8 @@ position comes from the §5 transform construction instead; and (2) the interior
 this reciprocal-distance partition of unity regardless of `use_interp_simple`.
 The single weight formula above is therefore the source of truth for both the
 simple-mode interior position and *all* interior vertex-CD; only the default-mode
-interior position departs from it (to §5). The loop/face attribute interpolation
-of §7 is a related but distinct construction (it interpolates per-corner loop
-data along the row or column, or over the four boundary corners when both apply).
+interior position departs from it (to §5). A new corner in a cell that draws from
+both sides and rails uses them too (§7.2).
 
 > **Geometric origin (optional reading).** These are the mean-value (generalised
 > barycentric) coordinates of the point `(u, v)` inside the diamond quad with
@@ -1087,7 +1172,9 @@ lattice topology, the perimeter, the quad count, or the winding.
 
 ---
 
-## 7. Building the quads, attributes, and `faces.out`
+## 7. Building the faces and their data
+
+### 7.1 Order and corners
 
 With the full `cols × rows` lattice populated, the operator builds one quad per
 cell, visiting cells column by column (`x` outer, `y` inner) for `x in 0..cols-1`,
@@ -1099,22 +1186,147 @@ flipped order (tally <  0):  grid[x][y],   grid[x][y+1],   grid[x+1][y+1], grid[
 ```
 
 The flipped order is the base order reversed. Each face starts at the first corner
-listed. Existing perimeter edges are reused; interior lattice edges are created as
-needed, shared between the two quads that flank them.
+listed. Existing perimeter edges are reused. §3.4b gives the order in which the other
+edges are made, and what the collapse does to these corners.
 
-Each created quad is then:
+`faces.out` has the new faces: one per cell, less those that the collapse leaves with
+two corners (§3.4).
 
-- **stamped with `mat_nr`** (the material slot index), and
-- **flagged smooth** when `use_smooth` is set (otherwise left flat), and
-- **recorded in `faces.out`** — the slot collects exactly the `(cols−1) × (rows−1)`
-  new quads and nothing else.
+A cell gets a new face even if a face with the same corners exists. The existing face is
+unchanged and is not in `faces.out`. This also holds for a triangle that the collapse
+leaves on the corners of an existing triangle. The existing face still counts as a
+bordering face: it can vote (§4.2), and the new face can take its corner data (§7.2) and
+face data (§7.3) from it. A rail edge can have one face at most (§3.2). If the existing
+face is on a rail edge, that edge can have no face outside the frame.
 
-When the bordering geometry carries interpolatable **loop attributes** (UVs,
-colours, …), the operator copies/interpolates them onto each new quad's corners
-from the boundary loops along the matching row and column, so the filled grid
-inherits a smooth attribute field rather than zeros. Like the vertex-attribute
-blend (§5), this is a boundary-weighted interpolation; it is an attribute-fidelity
-refinement and does not affect topology.
+### 7.2 Corner data
+
+This pass runs only if the mesh has at least one corner layer whose type blends
+([`BMESH.md`](../BMESH.md) §10.1.4): a UV or other float vector, a float or byte colour,
+a float, a 32-bit integer, a boolean or a quaternion. The layer's name and role do not
+matter. Strings, 8-bit integers, integer vectors and 4×4 matrices do not count. Without
+a layer that blends, §7.2 and the copy in §7.3 do nothing.
+
+**What each piece of the border gives.** Do this after the members have grown (§3.4)
+and before building any face. For each pair of neighbouring slots on a member, look at
+the edge between them:
+
+- If the edge has a face, take the loop at its radial entry
+  ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2). That loop's face has
+  one corner at each end of the edge. Keep both, by slot: `low` at the lower slot and
+  `high` at the higher one. Which way the face is wound does not matter.
+- If the edge has no face, the piece has nothing of its own.
+
+A scaffold has the corner values of the vertex it is on. So for a piece of a split
+edge, `low` and `high` are the two slots' own vertices in the one bordering face, and
+on a piece that collapses they are equal.
+
+Then compare each piece with the one opposite: side A with side B at the same `x`, the
+left rail with the right rail at the same `y`. If only one of them has corners, the
+other takes them **with the ends exchanged**: its `low` is the first one's `high`, and
+its `high` is the first one's `low`. Now both have corners or neither has.
+
+**Side edges with several faces.** A side is the input, so its edges can have any number
+of faces. A rail edge has one at most (§3.2). The radial entry decides which face
+gives the corners. Each split of an edge moves the entry of both pieces back by one in
+the radial cycle ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.1). So a
+piece that came out of `k` splits uses the face `k` steps back from the edge's entry:
+
+```
+face_of_piece = radial[(entry + n - k % n) % n]    // radial in forward order, n faces
+```
+
+With two faces on the edge, a piece that came out of an odd number of splits uses the
+other face. The pieces of one edge can have different counts. When a side of 2 grows to
+5, its four pieces came out of 1, 3, 3 and 2 splits, in slot order.
+
+**Which corners a cell blends.** Take the corner of cell `(x, y)` at `grid[x+i][y+j]`,
+where `i` and `j` are 0 or 1. An end `0` of a piece is `low` and `1` is `high`.
+
+| Cell has corners from | Sources | Weights |
+|---|---|---|
+| its sides and its rails | `A[x][i]`, `left[y][j]`, `B[x][i]`, `right[y][j]` | §6.1's four, at lattice position `(x+i, y+j)` |
+| its sides only | `A[x][i]`, `B[x][i]` | `1 − t` and `t`, with `t = (y+j)/(rows−1)` |
+| its rails only | `left[y][j]`, `right[y][j]` | `1 − t` and `t`, with `t = (x+i)/(cols−1)` |
+| neither | none | nothing is written |
+
+Each cell decides for itself. On a border that only partly has faces, neighbouring cells
+can fall in different rows of the table.
+
+On the border of the lattice, a distance in §6.1 is zero. Give the whole weight to that
+side. At a lattice corner two distances are zero, and the first in the order bottom,
+left, top, right wins. So `grid[0][0]` and `grid[cols-1][0]` take side A's corner,
+`grid[0][rows-1]` takes the left rail's, and `grid[cols-1][rows-1]` takes side B's.
+
+The blend goes through the per-layer rules of BMESH.md §10.1.4, with the sources in the
+order of the table. `use_interp_simple` does not change it. Neither does the §4.2 vote:
+the flipped order changes the order of a face's corners, not the value at a lattice
+position.
+
+A corner that nothing is written to keeps the default of a new corner
+([`BMESH.md`](../BMESH.md) §13). That is white with full alpha in a byte or float colour
+layer, the identity in a quaternion layer, false in a boolean layer, and zero in the
+other types that blend. Layers whose type does not blend keep their default on every new
+corner.
+
+The corners of the bordering faces are unchanged at the end, including those on a
+member that grew.
+
+> **Worked check (one side only).** A 4 by 3 frame has faces on side A alone. The
+> rails are wire, so every cell draws from its sides. `B[x]` is `A[x]` exchanged. In
+> cell `(0, 0)` the corner at `grid[0][0]` has `t = 0` and takes `A[0].low`. The corner
+> at `grid[0][1]` has `t = ½` and takes half of `A[0].low` and half of `A[0].high`. In
+> cell `(0, 1)`, the corner at `grid[0][2]` has `t = 1` and takes `A[0].high`, which
+> comes from the vertex `grid[1][0]`.
+
+> **Worked check (a triangle).** Side A has 4 vertices and side B has 3, grown to 4 as
+> `[b0, b1, b1, b2]`. All four members have faces. In the base order the cell
+> `(1, rows−2)` runs its top edge from `grid[2][rows-1]` to `grid[1][rows-1]`. Both are
+> on `b1`, and the corner at `grid[2][rows-1]` goes. The triangle's corner at `b1` keeps
+> the value worked out for `grid[1][rows-1]`. In the flipped order it keeps the value for
+> `grid[2][rows-1]`. Here the two are equal, since both take side B's corner on a piece
+> that collapses. They differ if no face is on side B and side A gives the corners.
+
+### 7.3 Face data
+
+A new face whose cell has corners from a side or a rail also copies the data of one
+bordering face: every face layer, blending or not, and every flag except selection
+(the flush of §5.3 can still select the face). A new face beside a hidden one is hidden.
+The face is the one that gave the piece its corners in §7.2, and the first of these that
+has one:
+
+1. side A at `x`;
+2. side B at `x`;
+3. the left rail at `y`;
+4. the right rail at `y`.
+
+Any other new face starts with default layers and no flags. A colour layer is then white.
+
+After the copy, every new face gets the material `mat_nr`, also when that is 0. Then
+`use_smooth` sets the smooth flag. It never clears it, so with `use_smooth` off a new
+face beside a smooth one is smooth.
+
+The copy depends on a corner layer, not on a face layer. On a mesh whose corner layers
+are all of types that do not blend, or that has none, new faces take no layers or flags
+from their neighbours.
+
+> **Test status.** `op_grid_fill_corner_data.rs` has the arms for §7.2 and §7.3. It also
+> has a model of §3.4, §3.4b, §4.2 and §7 written from this guide, and every frame
+> compares BMesh with that model first. `grid_fill_corner_data_search` does the same on
+> 800 random frames. The positions of the new vertices are compared with BMesh, not with
+> the model. Most arms use UV, byte-colour and float layers. The
+> `grid_fill_corner_data_with_only_…` arms and half of the search's frames have a float
+> colour, a 32-bit integer, a boolean or a float vector as the only corner layer. They
+> check that it starts the pass, its blend and its default. An integer may be one off
+> where its sum is within 0.001 of a half, since the order of the arithmetic decides it.
+> A byte colour may be one step off in any channel, for the same reason. The quaternion,
+> and the types that do not start the pass other than strings and 8-bit integers, are
+> from reading.
+>
+> The `grid_fill_makes_a_second_…` arms cover the existing face of §7.1: a lone quad, one
+> cell of several, and a triangle left by the collapse.
+> `grid_fill_new_edges_and_faces_start_white_in_a_colour_layer` covers edge and face
+> colour layers.
 
 ---
 
@@ -1138,7 +1350,7 @@ refinement and does not affect topology.
   back out after the fill — degenerating the cells that lose a corner into
   **triangles**. The result is a fan-like patch of quads plus exactly `|Δ|`
   triangles spanning the frame, with the perimeter returned to its original vertex
-  set (no scaffold vertex survives). Only the triangle count `|Δ|` is general; the
+  count and positions (§3.4b). Only the triangle count `|Δ|` is general; the
   quad count depends on the opposite axis. In the **minimal** case (the opposite
   axis is a single edge, §3.4) the patch over the mismatched pair is `min−1` quads
   plus `|Δ|` triangles. When the opposite axis is longer than a single edge a
@@ -1153,6 +1365,12 @@ refinement and does not affect topology.
 - **Rim of an existing surface.** Some side/rail edge already borders a face, so
   the §4.2 winding vote fires and the grid is wound coherently with the
   surrounding surface, patching the gap with consistent normals.
+- **Both sides and both rails unequal.** Each pair adds its own triangles. If a side
+  and a rail both have a scaffold on the same corner, the cell there has no face, so
+  there is one face less and two triangles less than the two pairs add up to.
+- **Border with faces on some edges only.** Each cell takes its corner and face data
+  from what its own column and row have (§7.2). A cell with nothing in either has
+  default values.
 - **Non-planar boundary.** Grid-fill has no projection plane and does not require
   planarity: it drapes the interior between the side loops by interpolation
   (§5/§6) regardless of how non-planar the boundary is. The result is a
@@ -1209,10 +1427,14 @@ Strong cases to cover (built on fixtures from
   verts, the perimeter preserved, winding-sensitive isomorphism. Pin at a few
   shapes (`2×2` single quad, `3×3`, a non-square `4×3`) to guard addressing
   off-by-ones.
-- **`mat_nr` / `use_smooth`**: assert every created quad carries the requested
-  material index and smooth flag (read back per face; the topology+position
-  canonical form is blind to both — see the §7 attribute notes).
-- **`faces.out`**: assert the slot lists exactly the new quads, nothing else.
+- **`mat_nr` / `use_smooth`**: assert that every new face has the requested material
+  and, with `use_smooth` set, is smooth. Read both back per face, since the canonical
+  form of topology and position does not have them. Include bordering faces that are
+  smooth and have other materials, with `use_smooth` clear and with `mat_nr` 0 (§7.3).
+- **Corner and face data**: give the bordering corners values with no pattern, so that a
+  wrong source, weight or end shows. Cover faces on all four members, on each alone, on
+  part of a side and on none, side edges with two faces, unequal spans, and both orders.
+- **`faces.out`**: assert the slot lists exactly the new faces, triangles included, nothing else.
 - **`use_interp_simple` on a warped frame**: pin interior-vertex positions for
   each mode (contrast pair) so the two interpolation paths are distinguished.
   Include an **off-center** frame (≥ 4 verts along one axis, e.g.
@@ -1244,7 +1466,10 @@ Strong cases to cover (built on fixtures from
 
 ### Test status
 
-The A/B arms live in `bmesh-compat-tests/tests/op_grid_fill.rs`. Each drives
+The A/B arms for topology, positions and rejected inputs are in
+`bmesh-compat-tests/tests/op_grid_fill.rs`. Those for corner data, face data, the
+flipped order and the order in storage are in `op_grid_fill_corner_data.rs` (§3.4b,
+§4.2, §7). Each arm in the first file drives
 BMesh's `grid_fill` through the `bms_grid_fill` / `bms_grid_fill_out` FFI shims as
 the oracle and `LoopMesh::grid_fill` as the candidate, and asserts the two
 canonical forms match with winding compared, free frames included (§4.2). The core

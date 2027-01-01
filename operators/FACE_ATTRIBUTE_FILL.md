@@ -11,10 +11,11 @@ loop data, and face orientation can change.
 It is the engine that lets a freshly-built patch of geometry blend into the
 surface around it. When another operator manufactures new faces over an existing
 surface — capping a hole, bisecting a mesh, stitching an edge net — those new
-faces start with **default** attributes (material slot `0`, flat shading, zeroed
-UVs) and an **arbitrary** winding. Face-attribute-fill is run afterwards with the
-new faces as its input set: each new face inherits the material, smooth flag,
-loop data, and coherent winding of the pre-existing surface it was dropped into.
+faces start with **default** attributes (material slot `0`, flat shading, zero
+UVs, white colours; [`BMESH.md`](../BMESH.md) §13) and an **arbitrary** winding.
+Face-attribute-fill is run afterwards with the new faces as its input set: each
+new face inherits the material, smooth flag, loop data, and coherent winding of
+the pre-existing surface it was dropped into.
 
 ```
    before: a default-attribute patch (##) dropped       after face_attribute_fill

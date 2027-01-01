@@ -1164,8 +1164,9 @@ own cut edge's endpoints (per-vert CD), and its per-loop CD is the
 along-that-edge lerp. There is no inner vert. The triangle and pentagon fragments
 each inherit the original quad's per-face CD verbatim (the §7.2
 one-source-per-fragment copy, like [`DUPLICATE.md`](DUPLICATE.md) §4); the
-connecting edge `m01–m12` and its two loops take default / copied
-attributes the same way any face-split's new edge does.
+connecting edge `m01–m12` takes each layer's default, which is white in a
+colour layer ([`../BMESH.md`](../BMESH.md) §13), and its two corners are copies
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3).
 
 Rotation tolerance. Per §4.2 the strategy is phrased relative to the
 shared corner `v1`, found by rotating the template until the cut mask
@@ -1257,17 +1258,21 @@ the `c–v3` spoke gives `+1E / +1F`. INNERVERT is the **only** adjacent
 strategy with `ΔV = +3` — the extra vert is `c`.
 
 Attribute interpolation. The two rim midpoints follow the ordinary §7.2
-two-source-linear rule. The inner vert `c` is the §7.2 *two-source*
-blend of the `m01–m12` edge's endpoints at `t = 0.5` (i.e. the average
-of `m01` and `m12`), the rule §5.4's inner vert follows on its own bar.
-That cut is measured from `m01`, the midpoint just before the shared corner
-in the face's loop order, whichever corner the loop starts at and whatever
-order the edges are given in. In a layer whose type does not interpolate `c`
-therefore copies `m01`
+two-source-linear rule. The inner vert `c` is the §7.2 *two-source* blend of the
+`m01–m12` edge's endpoints at `t = 0.5` (i.e. the average of `m01` and `m12`),
+the rule §5.4's inner vert follows on its own bar. That cut is measured from
+`m01`, the midpoint just before the shared corner in the face's loop order,
+whichever corner the loop starts at and whatever order the edges are given in.
+In a layer whose type does not interpolate `c` therefore copies `m01`
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1). Each
+fragment inherits the original quad's per-face CD verbatim (§7.2 one-source
+copy); the new interior edges take each layer's default, which is white in a
+colour layer ([`../BMESH.md`](../BMESH.md) §13). The corners that a face split
+adds are copies ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
+§8.3). The two corners that the cut at `c` adds are blended at `t = 0.5`, each
+from its own face's corners at `m01` and `m12`. A layer whose type does not
+interpolate copies the corner before the new one
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1).
-Each fragment inherits the original quad's per-face CD verbatim (§7.2 one-source copy); the new interior
-edges and their loops take copied/default attributes the way any
-face-split's new edge does.
 
 #### 5.2.3 Adjacent edges, `PATH`
 
