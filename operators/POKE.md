@@ -137,9 +137,8 @@ disk cycles of `v_0..v_{n-1}` each acquire exactly one new spoke edge.
 
 ## 3. The `center_mode` formulae
 
-Three centre formulae are exposed; they differ only in how they weight the
-face's corner positions to compute a representative point in or near the
-face's plane.
+Three centre formulae are exposed. Each computes one point from the face's corner
+positions. It is usually in or near the face's plane (§3.4).
 
 In all three, only the corner positions are read; per-corner loop data is
 not consulted (loop data is interpolated separately, §6).
@@ -159,10 +158,10 @@ fn center_mean(face: &Face) -> Vec3 {
 ```
 
 For a triangle this is the standard barycentre. For a quad it is the
-intersection of the two diagonals' midpoints. For irregular n-gons it
-biases toward the *side with more corners* — three close-together corners
-on one side of an otherwise convex hexagon will pull the centre toward
-that side.
+midpoint of the segment that joins the midpoints of the two diagonals. For
+irregular n-gons it biases toward the *side with more corners* — three
+close-together corners on one side of an otherwise convex hexagon will pull
+the centre toward that side.
 
 ### 3.2 `MEAN_WEIGHTED` — edge-length-weighted centroid (the default)
 
@@ -182,9 +181,22 @@ fn center_mean_weighted(face: &Face) -> Vec3 {
         total_weight += w;
         prev_edge_len = curr_edge_len;
     }
-    if total_weight > 0.0 { acc / total_weight } else { Vec3::ZERO }
+    if total_weight != 0.0 { acc / total_weight } else { acc }
 }
 ```
+
+The weighted sum is divided by any total weight other than exactly 0, however small.
+At a total of 0 every weight is 0, so the sum is still zero and the centre is the
+origin of the mesh's coordinates, wherever the face is. It does not fall back to the
+mean of the corners. A NaN total is divided by, and every coordinate of the centre is
+then NaN.
+
+The total is 0 when every edge length is 0 in `f32`. That happens when all corners
+share one point, and also when they differ by so little that the squares in the length
+round to 0. Corners at `(1, 2, 0)` and `(1, 2, 1e-23)` have a length of 0 between them,
+so a face with only such corners gets its centre at `(0, 0, 0)`. At `(1, 2, 0)` and
+`(1, 2, 5e-23)` the length is above 0, and the centre is near `(1, 2, 0)`. The two
+sides meet at a difference of about `2.6e-23`.
 
 A regular polygon has uniform edge lengths and `MEAN_WEIGHTED` collapses to
 `MEAN`. For irregular polygons the weighting *suppresses* the bias of the
@@ -212,14 +224,14 @@ fn center_bounds(face: &Face) -> Vec3 {
 }
 ```
 
-This is the only one of the three whose result may lie *outside* the
-face's polygon in the face's plane — for a concave n-gon whose bounding
-box centre falls in a "notch", the centre vertex is placed in that notch
-and the resulting fan triangles will be degenerate or self-intersecting.
-The other two formulae are convex combinations of corner positions and
-therefore always lie within the convex hull of the face's corners — still
-not guaranteed to lie inside a concave polygon, but at least always inside
-the convex hull.
+The result may lie outside the convex hull of the face's corners, and on a face
+tilted against the axes it may lie off the face's plane (§3.4). For a concave n-gon
+whose bounding box centre falls in a "notch", the centre vertex is placed in that
+notch and the resulting fan triangles will be degenerate or self-intersecting.
+The other two formulae are convex combinations of corner positions, except
+`MEAN_WEIGHTED` at a total weight of 0 (§3.2). Otherwise their centre lies within the
+convex hull of the face's corners, which for a concave polygon can still be
+outside the polygon.
 
 `BOUNDS` is useful when the input is known to be axis-aligned (e.g. a
 grid-shaped quad whose centre under `MEAN` would coincidentally land on
@@ -227,17 +239,23 @@ the same place but whose `BOUNDS` evaluation is cheaper than averaging),
 or when the caller specifically wants the bounding-box semantic. For
 general-purpose use, the two mean formulae are usually a better choice.
 
-### 3.4 Centre lies in the face's plane only for planar inputs
+### 3.4 When the centre lies in the face's plane
 
-All three formulae compute a point that lies in the affine span of the
-face's corner positions. For a planar face that span *is* the face's
-plane, so the centre lies exactly in the plane. For a non-planar
-("skewed") n-gon, the centre is the right combination of corners but does
-*not* lie on any well-defined "face plane" — there isn't one. The
-operator computes the centre regardless; the subsequent `offset` lift
-(§4) uses the face's *stored* normal (the unit vector chosen by the
-face-normal computation as the best fit for the face's plane), which for
-non-planar faces is itself an approximation.
+This section leaves out `MEAN_WEIGHTED` at a total weight of 0, whose centre is the
+origin (§3.2).
+
+On a planar face, the `MEAN` and `MEAN_WEIGHTED` centres lie in the face's plane, up
+to rounding, because each is a weighted average of the corners. The `BOUNDS` centre
+takes each coordinate from the corners separately. It lies in the plane when the plane
+is perpendicular to a coordinate axis, but need not when the face is tilted against
+the axes. A triangle with corners `(1,0,0)`, `(0,1,0)` and `(0,0,1)` lies in the plane
+`x + y + z = 1`. Its `BOUNDS` centre is `(0.5, 0.5, 0.5)`, where the sum is 1.5, and
+both means give `(1/3, 1/3, 1/3)`.
+
+The corners of a non-planar ("skewed") n-gon share no plane, so no centre can lie in
+one. The operator computes the centre in the same way for every face. The `offset`
+lift (§4) then uses the face's *stored* normal, which for a non-planar face is a best
+fit.
 
 ---
 
@@ -324,9 +342,9 @@ for irregular polygons the corner-distance measure is more directly tied to
 ### 4.3 `offset == 0` — the flat fan
 
 When `offset = 0`, no lift is applied; the centre vertex sits at the base
-position computed by `center_mode`. The result is a flat triangulation that
-sits in (or very near, for non-planar n-gons) the face's plane. This is the
-intended use case for callers that want triangulation only, with no spike
+position computed by `center_mode`. On a planar face the result is a flat
+triangulation in the face's plane, provided that position is in the plane (§3.4).
+This is the intended use case for callers that want triangulation only, with no spike
 shape.
 
 `use_relative_offset` is irrelevant in this case — it scales zero.
@@ -691,7 +709,7 @@ out because they're easy to get wrong:
 
 - **Non-planar (skewed) input face.** The "face plane" is not
   well-defined, but the centre formulae still produce a meaningful
-  point in the affine span of the corners. The face's stored normal
+  point (§3.4). The face's stored normal
   is the operator's best-fit normal for the face, and the `offset`
   lift uses it as-is. The result is a fan of triangles meeting at a
   centre that is *not* coplanar with any three of the input corners
@@ -700,13 +718,14 @@ out because they're easy to get wrong:
 
 - **Degenerate (zero-area) input face.** All corners collinear.
   `MEAN_WEIGHTED` and `MEAN` still produce a well-defined centre on
-  the degenerate line; `BOUNDS` produces the line's midpoint.
+  the degenerate line; `BOUNDS` produces the line's midpoint. If every edge
+  length is 0, as when all corners share one point, the `MEAN_WEIGHTED` centre is
+  the origin (§3.2), while `MEAN` and `BOUNDS` still give the shared point.
   Triangles spawned from a zero-area face are themselves degenerate
   (zero area). The operator does not detect this; the output is
   zero-area triangles. Recomputing the normal of a zero-area face
-  gives a zero vector, so `offset != 0` with
-  a zero-area input lifts the centre by zero distance regardless of
-  `offset`'s magnitude.
+  gives a zero vector, and no `offset` then lifts the centre. A stale non-zero
+  normal still does.
   A zero normal gives the attribute resample no projection direction, so it uses a
   direction perpendicular to the face's line, and the face stays a line in 2D. The
   exceptions are a triangle with two corners at one point and a quad whose corners run
@@ -718,20 +737,28 @@ out because they're easy to get wrong:
   boundary tests decides its attributes ([`../BMESH.md`](../BMESH.md) §10.1.3). On a
   triangle whose second corner is halfway between the other two, that is the mean of
   those two, not `1/3` of each corner. If every corner is at one point, the centre gets
-  0 in every float, integer and byte-colour layer (§10.1.2).
+  0 in every float, integer and byte-colour layer (§10.1.2). That holds for a
+  `MEAN_WEIGHTED` centre at the origin too, where the corners are all in one direction
+  from it.
 
-- **`offset = 0` on a planar face.** The centre vertex is placed
-  exactly in the face's plane. The spawned triangles are coplanar
-  with the input face. The result is a flat triangulation.
+- **`offset = 0` on a planar face.** When the base centre lies in the face's plane
+  (§3.4), the spawned triangles are coplanar with the input face and the result is a
+  flat triangulation. A `BOUNDS` centre off the plane gives a fan that is not flat
+  even without a lift. With every corner at one point, a `MEAN_WEIGHTED` centre at the
+  origin (§3.2) gives triangles of zero area that reach from that point to the origin.
 
 - **`offset < 0`.** Lifts in the direction opposite the face's normal.
   Useful for inset-like "carve a centre into the face" effects. The
   algorithm is symmetric — sign is just a multiplier.
 
-- **`use_relative_offset` on a zero-area face.** The scale factor
-  collapses to zero (all corners are at distance ≤ ε from the centre),
-  so the lift is zero regardless of `offset`. This is the same outcome
-  as `offset = 0` and is the well-defined behaviour.
+- **`use_relative_offset` on a zero-area face.** The scale is still the mean
+  distance from the base centre to the corners (§4.2). It is not 0 for corners spread
+  along a line. The lift is 0 there because a recomputed normal is zero, and a stale
+  non-zero normal does lift the centre. When all corners share one point, the scale
+  is 0 in `MEAN` and `BOUNDS`, whose centre is that point. In `MEAN_WEIGHTED` it is
+  the distance from the origin to the shared point. With the corners at `(1, 2, 2)`,
+  a stale normal of `+z` and `offset = 0.5`, the centre ends at `(0, 0, 1.5)`. Without
+  `use_relative_offset` it ends at `(0, 0, 0.5)`.
 
 - **Empty `faces` input.** The operator does nothing. Both output
   buffers are empty.
@@ -960,5 +987,9 @@ Strong A/B cases to cover (built on fixtures from
 - **A side with a coincident edge that the lookup meets first.** Pins the
   edge the triangle goes on (§5.1). With three faces on that edge it also
   pins the radial order (§5.2).
+- **A triangle and a quad with every corner at one point away from the origin,
+  `MEAN_WEIGHTED`.** Pins the centre at a total weight of 0 (§3.2). A point at the
+  origin cannot catch a fallback to the mean. Keep a stale non-zero normal to test
+  the lift.
 - **A face that visits a vertex twice.** Pins the single spoke at that
   vertex (§8).

@@ -795,9 +795,8 @@ fn BM_loop_calc_angle(l: Loop) -> f32;
 positions. `BM_face_calc_center_median_weighted` is the **edge-length-weighted**
 variant: each loop vertex contributes with weight equal to the sum of the
 lengths of its two incident face edges (`len(prev_edge) + len(this_edge)`), and
-the accumulated point is divided by the total weight (a zero total weight — an
-all-coincident face — falls back to the unweighted accumulation rather than
-dividing by zero). The weighting biases the center toward the longer-edged
+the accumulated point is divided by the total weight (a total of exactly 0, as on
+an all-coincident face, is not divided by, and the result is the origin). The weighting biases the center toward the longer-edged
 parts of the loop, which is the representative-point convention the planar-faces
 relaxation uses ([`operators/PLANAR_FACES.md`](operators/PLANAR_FACES.md) §3.2).
 
