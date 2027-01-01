@@ -747,12 +747,10 @@ existing edges. This gives the editor a single uniform "here is the set of
 edges joining your selected verts" result whether or not a cut was needed,
 which the selection-flush framework then highlights.
 
-For A/B comparison this buffer is a **set**, not an ordered list: two
-implementations may flag the same edges in different orders. The canonical
-topology comparison ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)) does
-not depend on `edges.out` at all — it compares the resulting mesh — so the
-buffer's ordering is not an observable difference for parity purposes; it
-matters only to callers that consume the slot directly.
+The edges are listed in the order the mesh stores them, whatever order they were flagged in. A
+new chord that took a free slot comes at the place of that slot. The canonical topology
+comparison ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)) does not look at `edges.out`,
+so a test has to read it separately.
 
 ---
 
@@ -1012,9 +1010,8 @@ Two connect-verts implementations are considered compatible if, for every
 operator-parameter tuple and every input mesh, the post-operator meshes are
 **isomorphic per [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
 
-- **`edges.out` enumeration order.** Reported as a set (§7); the canonical
-  comparison ignores the buffer and compares the resulting mesh topology,
-  so its ordering is not observable for parity.
+- **`edges.out`.** It is not part of the mesh. Compare it as a list when the storage order of
+  the edges is compared too (§7), and as a set otherwise.
 
 - **Sub-face customdata identity.** Each face-split assigns per-face
   customdata to its two sub-faces from the parent face; two

@@ -475,10 +475,10 @@ its Euler-operator core:
     path-finding counterpart to [`CONNECT_VERTS.md`](operators/CONNECT_VERTS.md)
     (which only chords corners of *one shared face*): connect-vert-pair fits a
     **cutting plane** to the two endpoints and their normals (§3.3), runs a
-    length-ordered **shortest-path search** confined to that plane (§4, with the
-    touched-once termination guarantee and the closest-in-both-directions
-    tie-handling that lets a route traverse a concave face), splits every edge
-    the route crosses into a midpoint vert (§5, the one SEMV it owns), and then
+    length-ordered **route search** confined to that plane (§4, with the order
+    in which steps are taken, the nearest crossing in each of two directions,
+    and the queue's order among equal lengths), splits every edge
+    the route crosses at the plane (§5, the one SEMV it owns), and then
     **delegates the actual cutting to connect-verts** with `check_degenerate`
     always on (§6) — so the per-face anchor pairing, legality filter, edge-reuse,
     and deferred duplicate-face cleanup are all inherited. Covers the

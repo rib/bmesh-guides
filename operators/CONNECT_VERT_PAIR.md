@@ -1,45 +1,33 @@
 # Connect Vert Pair
 
-This document describes the **connect-vert-pair** operation: the "join two
-specific vertices with a cut that crosses whatever faces lie between them"
-tool. It is the operator behind the editor's "Vertex → Connect Vertex Path"
-when *exactly two* verts are selected and they do **not** already share a
-single face — the case where a straight chord between them would have to cross
-one or more intervening faces (and split each one) to reach its target.
+This document describes **connect-vert-pair**, which joins two vertices with a cut
+across the faces between them. It is the operator behind the editor's "Vertex → Connect
+Vertex Path" when exactly two vertices are selected.
 
-It is a close cousin of, and ultimately *delegates to*,
-[`CONNECT_VERTS.md`](CONNECT_VERTS.md). Where connect-verts is purely **local
-to each face** — it only ever draws a chord between two corners of *one shared
-face* — connect-vert-pair is a **path-finding** operator. It first discovers a
-route from one input vert to the other that threads across a strip of adjacent
-faces, *inserts a vertex everywhere that route crosses an edge*, and only then
-hands the whole set of route verts to connect-verts to do the actual cutting.
-The novelty of this operator is entirely in the **route search and the
-edge-splitting that prepares the cut**; the cut itself is connect-verts'
-machinery, unchanged.
+[`CONNECT_VERTS.md`](CONNECT_VERTS.md) draws chords between corners of one face.
+Connect-vert-pair first finds a route from one vertex to the other through adjacent
+faces. It splits every edge that the route crosses, which puts a vertex there, and then
+gives all the vertices of the route to connect-verts, which cuts the faces. This document
+covers the route and the splits.
 
 ```
-   connect-verts:                  connect-vert-pair:
+   connect-verts:               connect-vert-pair:
 
-   a* ___________ b*               a* ___________________
-     |          /|                   |     |     |       |   the route crosses
-     |  one    / |                   |     |     |       |   two shared edges;
-     |  face  /  |                   |     m1    m2      |   a vert (m1, m2) is
-     |   ↓   /   |                 a*•~~~~~•~~~~~•~~~~~~~•b* inserted on each,
-     |      /    |                   |     |     |       |   then the per-face
-     |     /     |                   |     ↓     ↓       |   chords are drawn
-     |    /______|                   |_____|_____|_______|   by connect-verts
-     |  c        d
-   a chord {a,b} inside        a path a* → m1 → m2 → b* across
-   the one shared face          three faces, splitting two edges
+   a*_________                   _______________________
+    |\        |                 |       |       |       |
+    |  \      |                 |       |       |       |
+    |    \    |                 a*~~~~~~m1~~~~~~m2~~~~~~b*
+    |      \  |                 |       |       |       |
+    |________\|                 |_______|_______|_______|
+              b*
+   the chord a*–b* across       the route a* → m1 → m2 → b* across
+   the one face they share      three faces, splitting two edges
 ```
 
-The driving distinction from connect-verts: the two input verts need **not**
-share a face. They may be separated by an arbitrary strip of faces, and the
-operator finds the shortest run of cuts that joins them. When the two verts
-*do* already share a face, the route the search finds is the trivial one (the
-two verts, no intervening edge), and the operator degenerates to exactly the
-single connect-verts chord between them (§7).
+If the two vertices are opposite corners of one face, the route is usually `{A, B}`
+with no edge crossed, and the operator draws the single chord that connect-verts would.
+If they are adjacent on an ordinary face, they already share a side and no chord is
+drawn (§7).
 
 ---
 
@@ -47,308 +35,450 @@ single connect-verts chord between them (§7).
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `verts` | vert set | (required) | The two endpoint verts to connect. The slot **must contain exactly two** verts (§3.1); any other count is a no-op failure. |
-| `verts_exclude` | vert set | empty | Verts the route may not pass *through*. A path is forbidden from stepping onto an excluded vert; it routes around them. The editor uses this to keep the cut off pinned/hidden verts. |
-| `faces_exclude` | face set | empty | Faces the route may not cross, and that the subsequent connect-verts pass must never split. Tagged faces are invisible to both the search (§4) and the cut (§6). |
+| `verts` | vert set | (required) | The two vertices to connect, exactly two (§3.1). The first is *A*, where the search starts, and the second is *B*, the target. |
+| `verts_exclude` | vert set | empty | Vertices that the route may not reach along an edge. It can still reach them across a face (§4.5). |
+| `faces_exclude` | face set | empty | Faces that the route may not cross and that connect-verts may not split. |
 
 The operator emits one output buffer:
 
-- `edges.out` — the edges that connect the two verts. This is **forwarded
-  verbatim** from the connect-verts sub-pass (§6): it is connect-verts'
-  `edges.out` slot ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §7), copied out of
-  the sub-operator. It therefore carries both the newly-cut chord edges and
-  any pre-existing edges already joining two route verts.
+- `edges.out` is the `edges.out` of the connect-verts call (§6), unchanged: the new
+  chords, and every edge that was already there between two route vertices on one face
+  ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §7). The edges are in the order the mesh
+  stores them, not in route order.
 
-Note what is **not** a parameter, by contrast with connect-verts:
-
-- No `check_degenerate` flag. Connect-vert-pair *always* asks its
-  connect-verts sub-pass to run with `check_degenerate = true` (§6) — the
-  route may be geometrically delicate, so the legality gate is always on.
-- No selection of more than two verts. The multi-vert, per-face, "draw all
-  the chords between my selected corners" job is connect-verts' (this operator
-  is strictly the two-endpoint path form).
+There is no `check_degenerate` parameter. The connect-verts call always has it on (§6).
 
 ---
 
 ## 2. The two phases
 
-The operator runs in two clearly separated phases:
+1. **Route (§3 to §5).** Fit a plane through *A* and *B*, and search for a route from
+   *A* to *B* that stays in it. Split each edge that the route crosses. The vertices of
+   the route are *A*, *B*, the vertices it lands on and the new ones.
+2. **Cut (§6).** Give the route vertices to connect-verts, which draws a chord across
+   each face.
 
-1. **Route phase (§3–§5).** Find a shortest path from input vert *A* to input
-   vert *B* through the mesh, where the path is constrained to follow a single
-   *cutting plane* fitted to the two verts. The path is a sequence of mesh
-   elements — existing verts it lands on, and edges it crosses. Wherever the
-   path crosses an edge, the operator **splits that edge** to introduce a new
-   vertex at the crossing point. Every vertex the path touches (the two
-   endpoints, the verts it landed on, and the freshly-split crossing verts) is
-   tagged into a "route vert" set.
+With `k` edges crossed and `m` chords drawn, the mesh gains:
 
-2. **Cut phase (§6).** Hand the route-vert set to the connect-verts operator
-   ([`CONNECT_VERTS.md`](CONNECT_VERTS.md)) with `check_degenerate = true` and
-   the same `faces_exclude`. Connect-verts does the rest: for each face the
-   route crosses, the two route verts on that face's boundary are now corners
-   of it (because the crossings were split into verts), and connect-verts draws
-   the chord between them, splitting the face. The route's straight run across
-   a strip of faces thus becomes a run of per-face chords.
+- `k` vertices, one for each split
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.1);
+- `k + m` edges: each split adds one, and each chord adds one (§8.3 there), unless the
+  chord adopts an edge that already joins its ends
+  ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §6.2);
+- `m` faces, less any duplicates that connect-verts removes (§6.3 there).
 
-The split between the phases is the key to the design: connect-vert-pair never
-implements face-cutting itself. It only ever *creates the verts that make the
-cut a connect-verts problem*, then delegates. All the subtle per-face anchor
-pairing, the optimal/legal filters, the edge-reuse and duplicate-face handling
-([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §4–§6) are inherited wholesale.
+The strip drawn above has two crossings and three chords, so it gains 2 vertices, 5 edges
+and 3 faces. `edges.out` has only the three chords. No existing edge joins two route
+vertices there.
 
-The net topology delta:
-
-- **+k verts**, one per edge the route crosses (each crossing is an edge
-  split — [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.1,
-  split-edge-make-vert). A route segment that runs vert-to-vert across a face
-  (landing on existing corners) adds no vert for that segment.
-- **+m faces and +m edges**, where `m` is the number of faces connect-verts
-  ends up chording (one chord per crossed face — §6).
-- The two input verts are never moved or deleted; the route-crossing verts are
-  brand new.
+The route does not depend on the chords. If connect-verts drops one, the vertices that
+the route put on the edges stay.
 
 ---
 
-## 3. Setup and the failure gate
+## 3. Setup
 
-### 3.1 Exactly-two-verts gate
+### 3.1 The number of vertices
 
-The operator first checks the `verts` slot length. If it is **not exactly 2**,
-the operator is a no-op failure: it produces no cut and an empty `edges.out`.
-Likewise if either of the two named verts is null. There is no "connect three
-verts in a path" mode here — that is the multi-vert connect-verts operator's
-job. Let *A* and *B* denote the two input verts (in slot order; *A* is the
-search source, *B* the target).
+If `verts` does not hold exactly two vertices, or one of them is null, nothing is cut and
+`edges.out` is empty. The stored normals are still refreshed when the operator returns
+([`../BMESH.md`](../BMESH.md) §11.3).
 
-### 3.2 Exclusion tagging
+### 3.2 Arithmetic
 
-Before the search, the operator tags:
-
-- every `faces_exclude` face with a FACE_EXCLUDE mark (the search refuses to
-  cross such faces, and they are forwarded to connect-verts' own
-  `faces_exclude`);
-- every `verts_exclude` vert with a VERT_EXCLUDE mark (the search refuses to
-  step onto such verts).
-
-These marks live on the operator's transient flag layer
-([`../BMESH.md`](../BMESH.md) §3) and are cleared when the operator finishes.
+The route depends on comparisons between nearly equal numbers. To choose BMesh's route
+each time, compute as shown here: every value is `f32`, every operation rounds on its
+own, a multiply and an add are never fused, and sums run left to right. `dot` adds its
+products in the order `x`, `y`, `z`, and `cross` is that of
+[`../BMESH.md`](../BMESH.md) §11.1. `normalize_or_zero` is the routine of §11.1.4 there:
+it gives the zero vector if the squared length is at most `1e-35`. Here it also returns
+the length, which is 0 in that case.
 
 ### 3.3 The cutting plane
 
-The route is not free to wander the mesh arbitrarily — it is confined to a
-**cutting plane** fitted to *A*, *B*, and the local surface orientation. The
-plane is built so that:
+The plane contains the segment from *A* to *B*. What is left to choose is how it turns
+about the segment. It is chosen from a direction `up` that the plane also contains.
 
-- it **contains the line** through *A* and *B* (so both endpoints lie exactly
-  on it), and
-- its in-surface direction is chosen from the two verts' normals, so the plane
-  tends to lie *along the surface* between them rather than slicing steeply
-  through it.
+The normals read here are the stored ones, as the caller left them. The operator does
+not compute them first ([`../BMESH.md`](../BMESH.md) §11.3), so a stale or zero normal is
+used as it is.
 
-Concretely, an orthonormal basis is constructed with:
+```rust
+struct Plane { axis: Vec3, offset: f32 }
 
-- one axis along the **A→B direction** (the segment direction, normalised);
-- a second axis built from the **stored vertex normals** of *A* and *B*. Remove
-  from each normal its component along the segment and keep the remainders at
-  their reduced lengths. If the two remainders have a negative dot product,
-  negate *B*'s. Add them and normalise. Because the remainders are summed
-  before normalising, a normal lying close to the segment leaves a short
-  remainder and carries little weight, and the sign check keeps normals from
-  faces wound in opposite directions from cancelling;
-- the third axis as the cross product of the first two.
+/// `v` without its part along the unit vector `along`.
+fn across(v: Vec3, along: Vec3) -> Vec3 { v - along * v.dot(along) }
 
-The vertex normals are the stored `v.no` values as the caller left them, and the
-fallback below reads the incident faces' stored normals. The operator recomputes
-neither ([`../BMESH.md`](../BMESH.md) §11.3). The axis uses the angle-weighted
-vertex normal of [`../BMESH.md`](../BMESH.md) §11.2.1, not an unweighted sum of
-the incident face normals. With every stored normal zero, the first fallback
-below finds no usable face direction and the plane comes from the last
-resort.
+fn fit_plane(mesh: &Mesh, a: VertexRef, b: VertexRef) -> Plane {
+    let (d, _) = normalize_or_zero(mesh[a].position - mesh[b].position);
 
-This basis defines a plane whose normal is the **third (cross-product) axis**;
-the segment A→B lies in the plane. The plane's signed offset (`axis_sep`) is
-the projection of *A*'s position onto that normal — and because *B* lies on the
-same plane, the projection of *B* gives the same offset to within tolerance.
+    // The vertex normals.
+    let up_a = across(mesh[a].normal, d);
+    let mut up_b = across(mesh[b].normal, d);
+    if up_a.dot(up_b) < 0.0 { up_b = -up_b; }
+    let (mut up, _) = normalize_or_zero(up_a + up_b);
+    let (mut side, mut length) = normalize_or_zero(d.cross(up));
 
-Two degenerate cases need a fallback:
+    // First fallback: a face at one of the ends.
+    if length < 1e-8 {
+        up = match best_face_direction(mesh, a, b, d) {
+            Some(direction) => across(direction, d),     // not normalised
+            None => Vec3::ZERO,                          // see "An undefined plane"
+        };
+        (side, length) = normalize_or_zero(d.cross(up));
+    }
 
-- **Normals directly opposite (or zero).** When the projected normals cancel,
-  the cross product collapses. The operator then picks, for each of *A* and
-  *B*, the *incident face whose plane is most nearly aligned with the A→B
-  direction* (the loop whose face normal, with the segment direction projected
-  into the face plane, gives the highest alignment), and uses the better of the
-  two as the in-surface direction.
-- **Still degenerate (e.g. an isolated edge with no faces).** As a last
-  resort, let `d` be the unit segment direction. The second axis becomes
-  `normalize(ortho(d))`, with `ortho` the closed-form orthogonal pick of
-  [`../BMESH.md`](../BMESH.md) §10.1.1, and the third axis is the normalised
-  cross product of `d` with it. The route then runs in that plane; on a flat
-  strip this is harmless because every candidate crossing lies on the segment
-  anyway.
+    // Last fallback: any direction at right angles to the segment.
+    if length < 1e-8 {
+        (up, _) = normalize_or_zero(ortho(d));           // BMESH.md §10.1.1
+        (side, _) = normalize_or_zero(d.cross(up));
+    }
 
-The plane matters because it makes the search **deterministic and
-geometric**: at each step the operator only considers stepping onto elements
-that the plane *intersects*, and it measures path length by true 3D distance
-along the plane. Two candidate routes of the same hop-count are distinguished
-by their geometric length, so the search returns the *shortest* route, not just
-*a* route.
+    let volume = side.x * (d.y * up.z - d.z * up.y)
+        - d.x * (side.y * up.z - side.z * up.y)
+        + up.x * (side.y * d.z - side.z * d.y);
+    let axis = if volume == 0.0 {
+        vec3(1.0, 0.0, 0.0)                              // A and B in one place
+    } else {
+        d.cross(up) * (1.0 / volume)
+    };
+    Plane { axis, offset: axis.dot(mesh[a].position) }
+}
+```
 
-A signed side-test against the plane classifies a point as on the negative
-side, on the plane (within `CONNECT_EPS` tolerance), or on the positive side.
-An **edge crosses the plane** iff its two endpoints sit on strictly opposite
-sides; a **vert lies on the plane** iff its side-test is within tolerance. The
-crossing point on a crossing edge is the linear interpolation between the
-endpoints by the ratio of their absolute plane distances (§5.3).
+`axis` is the normal of the plane. It has unit length up to rounding. It is not the same
+as `side` in the last bits, so compute it as shown.
+
+**The vertex normals.** Each normal is reduced to its part across the segment, and the two
+parts are added at their reduced lengths. A normal close to the segment's direction
+therefore counts for little. Do not normalise the parts first. Take a segment along `x`
+and the normals `(0.8, 0.6, 0)` and `(0, 0, 1)`. The sum is `(0, 0.6, 1)`. Normalising
+first would give `(0, 1, 1)`, and another plane.
+
+If the parts point to opposite sides, *B*'s is negated, so normals that are exactly
+opposite add up and do not cancel. With the normals `(0, 0.6, 0.8)` and `(0, 0, -1)`, `up`
+is along `(0, 0.6, 1.8)`.
+
+If each stored normal is zero or runs along the segment, neither has a part across it, and
+the first fallback is used.
+
+**First fallback: a face at an end.** Each face at *A* and *B* offers a direction: the
+segment's own direction, projected into the face.
+
+```rust
+fn best_face_direction(mesh: &Mesh, a: VertexRef, b: VertexRef, d: Vec3) -> Option<Vec3> {
+    let mut best: Option<(f32, Vec3)> = None;
+    for end in [a, b] {
+        for corner in fan_loops(mesh, end) {             // RADIAL_EDGE_STRUCTURE.md §6.5
+            let normal = mesh[mesh[corner].face].normal; // as stored
+            let (direction, length) = normalize_or_zero(across(d, normal));
+            if length > 1e-8 {
+                let cosine = direction.dot(d);
+                if best.is_none_or(|(known, _)| cosine > known) {
+                    best = Some((cosine, direction));
+                }
+            }
+        }
+    }
+    best.map(|(_, direction)| direction)
+}
+```
+
+The face whose plane makes the smallest angle with the segment wins, whichever end it is
+at. Only a strictly higher cosine replaces the one before. Of equal faces at one end the
+first in the fan is taken, and of equal faces at the two ends, *A*'s. Excluded faces
+take part. A face is unusable if the segment runs along its normal, because its `length` is
+then 0.
+
+The direction of the best face is reduced to its part across the segment but not normalised.
+The second test against `1e-8` is therefore on the sine of the angle between that face and
+the segment. If it fails, the last fallback is used.
+
+**Last fallback.** The best face can contain the segment. Its direction is then `d` itself,
+and nothing is left across the segment. This sends the operator to the last fallback, even
+if a worse face could have given a plane. A face whose stored normal is zero counts as
+containing the segment. The plane then contains `ortho(d)`. For a segment along `x` that is
+the direction `(0, 1, 1)`, and for one along `z` it is `(1, 1, 0)`, up to sign.
+
+**Rounding on a slanted segment.** The fallbacks above are described as in exact arithmetic:
+
+- a vertex normal along the segment has no part across it;
+- a face is unusable if the segment runs along its normal;
+- a face that contains the segment, or whose normal is zero, leads to the last fallback.
+
+For a segment along an axis, `f32` gives the same. On a slanted segment, rounding can leave a
+remainder of about `1e-8` to `1e-7` where the exact result is zero. The remainder can fall on
+either side of each threshold, so only the computed `length` decides. The remainder depends on
+the last bits of `d`, so a segment of another length in the same direction can go the other
+way. For example:
+
+- **Both vertex normals along the segment.** From `(0, 2, 3)` to `(0, -2, -3)` the remainder
+  gives a direction, and the plane is `x = 0` whatever the faces are. From `(0, 1, 1)` to
+  `(0, -1, -1)` the remainder is parallel to `d`, so `length` is 0 and the first fallback is
+  used.
+- **A face whose normal runs along the segment.** From `(0, 1, 1)` to `(0, -1, -1)`, with the
+  normal `(0, 1, 1)` made unit length, the face is usable. Its direction rounds to `d`, and its
+  cosine to 1 or the value just below it. It therefore beats a face that could have given a
+  plane, and the last fallback is used.
+- **Faces whose normals are zero.** From `(0, 2, 3)` to `(0, -2, -3)` the second `length` is
+  `1.7e-8`. That passes the test, and the plane is `x = 0` and not that of the last fallback.
+
+**An undefined plane.** If no face at either end is usable, BMesh's choice is undefined, and
+the plane can differ from run to run. This is the case if all of these hold:
+
+1. `d` is not zero.
+2. The vertex normals give a `length` below `1e-8`.
+3. The `length` in `best_face_direction` is at most `1e-8` for every face at *A* and at *B*,
+   or there are no faces.
+4. `d.x` or `d.y` is not zero.
+
+There is no result to match, and the last fallback is a sound choice. If only the fourth
+condition fails, the segment runs along `z`, and BMesh always takes the last fallback.
+
+**A and B in one place.** If the squared distance between them is at most `1e-35`, `d` is
+zero, every step above gives zero, and the plane is `x = A.x`. The stored normals have no
+effect.
+
+### 3.4 Sides and crossings
+
+```rust
+const TOLERANCE: f32 = 1e-4;
+
+impl Plane {
+    fn distance(&self, p: Vec3) -> f32 { self.axis.dot(p) - self.offset }
+
+    fn contains(&self, p: Vec3) -> bool { self.distance(p).abs() <= TOLERANCE }
+
+    /// Whether `p` and `q` are off the plane and on different sides of it.
+    fn separates(&self, p: Vec3, q: Vec3) -> bool {
+        let [p, q] = [self.distance(p), self.distance(q)];
+        p.abs() >= TOLERANCE && q.abs() >= TOLERANCE && (p < 0.0) != (q < 0.0)
+    }
+
+    /// How far along from `p` to `q` the plane is.
+    fn fraction(&self, p: Vec3, q: Vec3) -> f32 {
+        let [p, q] = [self.distance(p).abs(), self.distance(q).abs()];
+        p / (p + q)
+    }
+
+    fn crossing(&self, p: Vec3, q: Vec3) -> Vec3 {
+        let t = self.fraction(p, q);
+        p * (1.0 - t) + q * t
+    }
+}
+```
+
+A vertex is **on the plane** if `contains` holds, and an edge **crosses** it if `separates`
+holds for its ends. A vertex exactly `1e-4` away is on the plane, and the edges at it can
+also cross. An edge with an end nearer than that crosses nothing. The tolerance is a
+distance. It does not scale with the mesh.
+
+`contains` is tested for *B* as for any vertex. At coordinates in the thousands, rounding
+alone can put *B* more than `1e-4` off a plane that was fitted through it. The route then
+cannot end there, and nothing is cut. With *A* at `(3000, 7000, 1000)` and *B* at
+`(3000.9, 7000.35, 1000.2)`, two neighbours in one quad, `edges.out` is empty, although an
+edge joins them.
 
 ---
 
 ## 4. The route search
 
-The route is found by a **shortest-path search** over partial paths, ordered by
-accumulated 3D length — a Dijkstra/A\*-flavoured frontier expansion with a
-priority queue (a min-heap) keyed on path length. Each heap entry is a *partial
-path state*: a chain of the elements walked so far (verts landed on and edges
-crossed), plus the running length and the last point reached.
+The search grows partial routes from *A* and takes up the shortest one each time.
 
-### 4.1 States and the touched-once rule
+### 4.1 States
 
-A path state is a linked chain of **links**, each recording one mesh element
-(an edge crossed or a vert landed on) and the element it was reached *from* (the
-edge or face it came through). The search starts with a single state holding
-just *A*.
+A state is a partial route. It holds:
 
-The single most important invariant is **touch each element at most once**:
-whenever a state extends onto an element, that element is marked TOUCHED, and no
-state — present or future — may step onto a TOUCHED element again. Without this
-rule a face with a vert that lies on the plane more than once (a self-touching
-boundary) would let the search loop forever. With it, the search is finite: it
-can visit each edge and vert at most once across all states.
+- the vertices it landed on and the edges it crossed, in order;
+- the face or edge through which it reached the last of them, its **arrival**;
+- its last point: the position of the last vertex, or the crossing point of the last edge;
+- its length, the sum of the distances from point to point.
 
-(The touched-once rule is shared across *all* live states, not per-state. This
-is a deliberate simplification: it can in principle prune a route that a
-per-state rule would have found, but in exchange the search always terminates,
-and the pruned cases are pathological self-touching configurations the tool is
-not expected to handle.)
+The first state holds *A*, has length 0 and has no arrival. To add a step, compute its
+point, then add `(point - last_point).length()` to the length. The point on an edge is
+`crossing(first, second)`, with the edge's ends in the order the edge stores them.
+
+**Each element is stepped onto once.** An edge or vertex is marked as soon as any state steps
+onto it, and *A* is marked at the start. No state steps onto a marked element again. The
+mark stays even if the state that made it leads nowhere.
 
 ### 4.2 Stepping a state
 
-Popping the shortest state from the heap, the operator expands it from its last
-element:
+Take the shortest state from the queue (§4.4). If its last element is *B*, the search is
+over and this is the route. Otherwise look for steps in the order below, and take each as
+soon as it is found. Every step starts from the state as it was taken from the queue. Its last
+element, last point and arrival stay the same for the whole search, even after a step has been
+taken.
 
-- **If the last element is a vert `v`:** the operator looks at every face
-  incident to `v` (skipping FACE_EXCLUDE faces and the face it arrived
-  through) and, on each, finds the plane crossings on that face's *other*
-  edges and the plane-coincident *other* verts (§4.3). It also walks `v`'s
-  incident **edges** directly: if an edge's far endpoint is itself on the plane
-  (and not excluded, not touched), that far vert is a candidate step — this is
-  how the route walks *along* an on-plane edge from one corner to the next
-  without needing to cross a face interior.
+**From a vertex `v`:**
 
-- **If the last element is an edge `e`** (the route is mid-crossing): the
-  operator looks at both faces of `e` (skipping the one it arrived through and
-  any FACE_EXCLUDE face) and, on each, finds the plane crossings on the face's
-  *remaining* edges and the plane-coincident remaining verts (§4.3). This is
-  how the route continues across the next face after cutting through `e`.
+1. For each corner at `v` in fan order
+   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5), search its face
+   (§4.3). Skip the face that is the arrival, and excluded faces. The search starts at this
+   corner and leaves out what touches it: its two sides, the corner and its two neighbours.
+   In a triangle only the one remaining side is searched.
+2. For each edge at `v` in disk order, step to its other end if that vertex is on the
+   plane, is not marked and is not in `verts_exclude`. Skip the arrival edge. This is how a
+   route runs along an edge.
 
-Each candidate step that survives the filters spawns a *new* state (a copy of
-the current one extended by the new link), inserted into the heap keyed on its
-updated length. The original state may itself be extended in place by its first
-surviving candidate, so that branching costs one fresh state per *additional*
-candidate.
+A face that visits `v` twice has two corners at `v` and is searched twice, from each. The
+second search can find a farther crossing, because what the first one took is now marked.
 
-### 4.3 The closest-in-both-directions rule
+**From an edge `e`:** for each corner on `e` in radial order from the entry, search its face
+(§4.3), under the same two exceptions. The search starts at this corner and leaves out `e`
+and its two ends.
 
-When the search looks at a face it is crossing, several of that face's edges
-and verts may lie on the plane. Naively taking the single *closest* crossing is
-wrong: the closest one might be a dead-end (a spur off the true route), and
-committing to it would strand the search. The fix is to keep, per face, the
-**closest crossing in each of the two directions** along the plane:
+The arrival is a face if the step was found inside one, and an edge in step 2. A state that
+came along an edge therefore searches the faces on both sides of that edge.
 
-- The first crossing found on the face establishes a reference direction.
-- A later crossing aligned with that direction updates the "forward" best (if
-  closer); a crossing opposed to it updates the "backward" best.
-- Both bests (forward and backward) are then taken as candidate steps.
+### 4.3 The steps inside a face
 
-This guarantees the search can always continue *through* a face rather than
-doubling back into a pocket, by keeping the option that heads onward as well as
-the one that heads back. It is what lets the route traverse a non-convex face
-correctly — the straight-line-closest crossing on a concave face can be on the
-wrong side of a notch.
+A face can be crossed in several places, and the nearest can be a dead end. The search
+keeps the nearest in each of two directions.
 
-### 4.4 Termination
+```rust
+struct Nearest { direction: Option<Vec3>, squared: [f32; 2] } // both start at f32::MAX
 
-The search runs until either:
+impl Nearest {
+    /// Which of the two directions `point` is the nearest in so far, if it is.
+    fn test(&mut self, from: Vec3, point: Vec3) -> Option<usize> {
+        let offset = point - from;
+        let squared = offset.dot(offset);
+        let Some(direction) = self.direction else {
+            self.direction = Some(offset);
+            self.squared[0] = squared;
+            return Some(0);
+        };
+        let way = if offset.dot(direction) > 0.0 { 0 } else { 1 };
+        (squared < self.squared[way]).then(|| {
+            self.squared[way] = squared;
+            way
+        })
+    }
+}
+```
 
-- **The target *B* is popped from the heap as a state's last element** — the
-  shortest route is found. Because the heap is ordered by length and *B* was
-  reached by the just-popped (shortest) state, no other live state can yield a
-  shorter route to *B*, so the search stops immediately and that state is the
-  winner. (The pop is checked *before* the state is expanded: reaching *B* ends
-  the search.)
-- **The heap empties without ever popping *B*** — no route exists within the
-  cutting plane (the verts are in disconnected components, or every route is
-  blocked by exclusions). The operator then makes **no cut at all** (§7).
+`from` is the last point of the state as it was taken from the queue, whatever kind of element
+it is on. It is the same for every face, for the sides and for the corners, even after a step
+has been taken. With a new `Nearest` for the face:
+
+1. Go through the sides in loop order, starting with the side after the starting corner's
+   own. Ignore a side that does not cross the plane or is marked. Test the point
+   `crossing(p, q)`, where `p` and `q` are the side's ends in the face's loop order.
+2. Step onto the nearest side in the first direction, then onto the nearest in the other.
+3. Go through the corners in loop order, starting two after the starting corner. Ignore a
+   vertex that is off the plane or marked. Test its position against the **same**
+   `Nearest`.
+4. Step onto the nearest corner in the first direction, then onto the nearest in the other.
+   A corner is stepped onto only if it beats the sides in its direction.
+
+What follows from this:
+
+- The first candidate that is not ignored sets the direction. It need not be the nearest.
+- Marked elements are ignored before anything is compared. If the nearest side is marked,
+  the next one in that direction is taken.
+- On a tie the earlier one stays, and so a side beats a corner.
+- One search can give up to four steps. If a corner is nearer than the crossing in its
+  direction, both are taken.
+- An offset at a right angle to the direction counts as the other direction, as does a
+  point in the same place as `from`. If the first candidate has no offset, every later one
+  counts as the other direction.
+
+### 4.4 The queue
+
+States wait in a binary min-heap in an array, ordered by length. Equal lengths are common
+on symmetric meshes, and then the heap decides the route:
+
+- **Insert.** Append the state, then swap it with its parent while the parent is strictly
+  longer. A state that ties its parent stays below it.
+- **Take the shortest.** Remove the root. Move the last entry of the array to the root and
+  swap it down while a child is strictly shorter than it. Go to the shorter child, or to
+  the left one if they are equal.
+
+These are not the conventions of the queue in [`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md)
+§5.5.1, where a new entry that ties moves up.
+
+The order of insertion matters as well. When a state is taken and finds steps:
+
+1. The first step extends the state itself, which is not put back yet.
+2. Each further step makes a new state from the state as it was before the first step, and
+   that state is inserted at once.
+3. The state with the first step is inserted last.
+
+A state that finds no step is dropped.
+
+For example, take `A = (0, 0, 1)` and `B = (0, 0, -1)` joined by two ridges. One is `P0 P1`,
+with `P0 = (1, -1, 0)` and `P1 = (1, 1, 0)`. The other is `Q0 Q1`, with `Q0 = (-1, -1, 0)` and
+`Q1 = (-1, 1, 0)`. The faces are `A P0 P1`, `B P1 P0`, `A Q0 Q1` and
+`B Q1 Q0`, stored in that order. The plane is `y = 0`, and both routes have the same length.
+From *A* the first step is the ridge at `x = 1` and the second the one at `x = -1`. The
+second is inserted first and stays above the other, so it is taken first and reaches *B*.
+The cut runs over `x = -1`. With the two pairs of faces stored the other way round it runs
+over `x = 1`.
+
+### 4.5 The target and excluded vertices
+
+*B* gets no special treatment in a step. It is stepped onto only if it is on the plane, and
+in a face only if it is the nearest in its direction.
+
+*B* is marked like any vertex, so the first state to step onto it is the only one that can.
+The route is therefore not always the shortest. Take a route over a ridge near *A* with
+a long way down to *B*, 5.12 in all, and another over a ridge half-way, 4.12 in all. The
+first ridge is nearer to *A*, so its state is taken first and steps onto *B*. The state over
+the other ridge cannot. The search goes on until the first state is the shortest left, and
+the longer route is cut.
+
+`verts_exclude` is read only in step 2 of §4.2, along edges. Across a face, a route steps onto
+an excluded vertex as onto any other and goes on from there. This holds for *B* too: if it is
+excluded, it can be reached across a face but not along an edge.
+
+If the queue runs empty, there is no route (§7).
 
 ---
 
 ## 5. Realising the route as verts
 
-Once the winning state is in hand, its link chain is walked from *B* back to
-*A*. Each link is one of:
+Go through the route from *B* back to *A*.
 
-### 5.1 A vert the route landed on
+### 5.1 A vertex on the route
 
-The route passed exactly through an existing vert (a face corner that lay on
-the plane, or *A* / *B* themselves). Nothing is created; the vert is simply
-tagged into the **route-vert set** (the VERT_OUT mark that connect-verts will
-later consume — §6).
+Nothing is made. The vertex is a route vertex.
 
-### 5.2 An edge the route crossed
+### 5.2 An edge on the route
 
-The route crossed the interior of an edge `e`. The operator **splits `e` at the
-crossing point** with the split-edge-make-vert Euler operator
-([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.1): the edge is
-divided into two, and a brand-new vertex is inserted at the crossing. That new
-vertex is tagged into the route-vert set. The split is the *only* topology
-connect-vert-pair creates directly; everything else is delegated.
-
-The walk runs from *B* to *A*, so the crossing nearest *B* is split first and its
-vertex and edge are stored first.
+Split the edge ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.1) from its
+first stored end, which is the `tail` there. The new vertex is a route vertex. Since the walk
+starts at *B*, the crossing nearest *B* is split first, and its vertex and edge are stored
+first.
 
 ### 5.3 The crossing point
 
-For a crossed edge with endpoints `p` and `q`, the crossing point is the linear
-interpolation `lerp(p, q, t)` where `t = |dist(p)| / (|dist(p)| + |dist(q)|)`
-and `dist(·)` is the signed plane distance (§3.3). When both distances are
-within tolerance of zero (a degenerate near-on-plane edge) the midpoint
-(`t = 0.5`) is used. The split places the new vert exactly at this point so
-that the subsequent connect-verts chord runs straight along the route.
+With `p` and `q` the edge's first and second stored ends, whichever way the route runs, the
+new vertex is at
 
-`p` is the edge's first stored endpoint, whichever way the route runs, and the
-split is measured from it. In a layer whose type does not interpolate the new vert
-therefore copies `p`, unless `t` is 1 or rounds to 1, where it copies `q`
+```rust
+let t = plane.fraction(p, q);       // §3.4
+let position = p + (q - p) * t;
+```
+
+The search used `crossing`, which rounds differently. Use this form for the vertex.
+
+The split at `t` also blends the layers of the edge's ends and corners. In a layer whose type
+does not interpolate the new vertex therefore copies `p`, unless `t` is 1 or rounds to 1,
+where it copies `q`
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1).
-
-After this walk, the two input verts *A* and *B* are explicitly added to the
-route-vert set as well (they are always endpoints of the cut, whether or not
-the chain recorded them as interior links).
 
 ---
 
 ## 6. The cut: delegating to connect-verts
 
-With the route realised as a set of route verts — *A*, *B*, every existing vert
-the route landed on, and every freshly-split crossing vert — the operator
-hands that set to **connect-verts**
-([`CONNECT_VERTS.md`](CONNECT_VERTS.md)) with:
+The route vertices are *A*, *B*, every vertex the route landed on, and every new one. The
+operator runs connect-verts ([`CONNECT_VERTS.md`](CONNECT_VERTS.md)) with:
 
-- `verts` = the route-vert set, in the order the mesh stores its vertices and not in
-  route order,
-- `faces_exclude` = the same faces the caller excluded (forwarded so
-  connect-verts will not split a protected face either),
-- `check_degenerate = true` (always — the route geometry may be delicate, so
-  the legality gate is always on, §1).
+- `verts`: the route vertices, in the order the mesh stores them and not in route order. A
+  new vertex that took a free slot comes at the place of that slot.
+- `faces_exclude`: the caller's.
+- `check_degenerate = true`, always.
 
 The order of `verts` shows in the result. It is the order in which connect-verts
 collects faces, and it cuts the face collected last first
@@ -358,19 +488,13 @@ on `F0` to vertex 7 on `F2` that crosses both shared edges. The crossing nearest
 7 becomes vertex 8 and the other one vertex 9. The order is 0, 7, 8, 9, which collects
 `F0`, `F2`, `F1`. The chords are made as `8`–`9`, `7`–`8`, `0`–`9`.
 
-Why does this Just Work? Because the route was constructed so that **each face
-the route crosses now has exactly two route verts on its boundary**: the two
-points where the route entered and left that face. The entry/exit points were
-either existing corners (tagged in §5.1) or freshly split crossing verts (§5.2)
-— in both cases they are now *corners of the face*. Connect-verts, scanning
-each candidate face, finds those two tagged corners as a non-adjacent anchor
-pair and draws the single chord between them
-([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §4.2), splitting the face. Run across
-the whole strip, this turns the route into a clean run of per-face chords —
-the cut.
+A face that the route crosses once has two route vertices on its boundary, where the route
+enters and where it leaves. Connect-verts pairs them and draws the chord
+([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §4.2). A route can also cross one face several
+times, and then connect-verts pairs all the route vertices on that face by its own rules. The
+chords need not follow the route there.
 
-Everything connect-verts handles, connect-vert-pair therefore inherits for
-free:
+Everything else is connect-verts' behaviour:
 
 - **The single face-split (SFME) primitive** per chorded face
   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3) — the same
@@ -381,38 +505,38 @@ free:
 - **Edge-reuse and deferred duplicate-face cleanup**
   ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §6.2/§6.3): if a route's two corners
   on a face were already joined by an interior edge, connect-verts reuses it.
-- **The `edges.out` set semantics** ([`CONNECT_VERTS.md`](CONNECT_VERTS.md)
-  §7): connect-vert-pair copies the sub-operator's `edges.out` to its own
-  output slot, unchanged.
+- **`edges.out`** ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §7), in the order the mesh stores
+  the edges. A chord that took a free slot comes at the place of that slot.
 - **A chord that cannot be cut** ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §6.4).
   Connect-vert-pair does not check the sub-operator for an error. It copies
   `edges.out` and ends normally. The edges the route split stay split, the error stays
   raised, and connect-vert-pair adds none of its own.
 
   A call can reach this. The face `(d, t, p, d, q, s)` has `s`, `d` and `t` in line.
-  The route from `s` to `t` runs along the sides `s`–`d` and `d`–`t`, so all three are
-  given to connect-verts. The chord from `t` to the second `d` is looked up at the
-  first, next to `t`, and refused. Only the two sides are reported.
-
-The crossing-vert *positions* are connect-vert-pair's contribution (they lie on
-the cutting plane along the A→B run); the cutting itself is connect-verts'.
+  The route from `s` to `t` goes by way of `d`, so all three are given to connect-verts. The
+  chord from `t` to the second `d` is looked up at the first, next to `t`, and refused. Only
+  the two sides are reported.
 
 ---
 
 ## 7. Edge cases
 
-- **The two verts already share a face.** The search's shortest route is the
-  trivial one — *A* and *B* with no edge crossed between them (they are both
-  corners of one face, both on the plane through them). No edge is split; the
-  route-vert set is just `{A, B}`, and connect-verts draws the single chord
-  between them, splitting the one shared face. Connect-vert-pair reduces
-  *exactly* to one connect-verts chord — identical to selecting *A* and *B* and
-  running connect-verts directly.
+- **The two vertices share a face and are not adjacent on it.** The search steps straight
+  from *A* to *B* if all of these hold:
 
-- **The two verts are already adjacent (share an edge).** The route is the two
-  verts joined by their existing edge; no face is crossed. On a shared face that
-  visits each of the two once and has that edge on its boundary, connect-verts finds the
-  pair adjacent and draws **no** chord
+  - the face is not excluded;
+  - *B* is within the tolerance of the plane (§3.4);
+  - no side or corner comes before *B* in its direction (§4.3).
+
+  The route is then `{A, B}`, nothing is split, and the result is that of connect-verts on *A*
+  and *B* with `check_degenerate` on. On a concave face a side can be nearer than *B*. The
+  search then steps onto that side and goes on from there. If that does not lead to *B*,
+  another route is cut, or nothing is if there is none.
+
+- **The two verts are already adjacent (share an edge).** The route is the
+  edge between them, unless *B* is excluded or rounds off the plane (§3.4, §4.5). On a
+  shared face that visits each of the two once and has that edge on its boundary,
+  connect-verts finds the pair adjacent and draws **no** chord
   ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §4.2 adjacency suppression); the
   existing edge is reported in `edges.out`. If every shared face is like that, the
   topology does not change. On a face that visits one of them twice, connect-verts also
@@ -420,52 +544,35 @@ the cutting plane along the A→B run); the cutting itself is connect-verts'.
   The second pair has no defined result if it is reached
   ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §6.4).
 
-- **The same vert twice.** If both slot entries are the same vert, the source
-  equals the target; the search finds it immediately, the route-vert set is a
-  single vert, and connect-verts has no pair to chord. No-op.
+- **The same vert twice.** The route is the one vertex, and the plane does not matter. Nothing
+  is cut if each face visits the vertex once. On a face that visits it twice, connect-verts
+  pairs the two visits, which has no defined result
+  ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §6.4).
 
-- **No route exists.** The two verts are in disconnected components, or every
-  in-plane route is blocked by `faces_exclude` / `verts_exclude`. The search
-  empties its heap without reaching *B*, the operator makes **no cut**, and
-  `edges.out` is empty. The mesh is unchanged.
-
-- **Route across a strip of quads.** The canonical multi-face case: a grid
-  where *A* and *B* are on opposite sides of a run of faces. The route crosses
-  the shared edges between them, splits each into a midpoint vert, and
-  connect-verts chords each face — producing a continuous straight cut across
-  the strip (the worked example of §2).
+- **No route.** The queue runs empty before *B* is taken. Nothing is split or cut, and
+  `edges.out` is empty. The stored normals are still refreshed when the operator returns
+  ([`../BMESH.md`](../BMESH.md) §11.3).
 
 - **Route through an existing interior vert.** When a route vert the search
   lands on is an existing corner of two consecutive faces, no split occurs
   there (§5.1); connect-verts simply uses that corner as the shared anchor for
   both faces' chords.
 
-- **Excluded face on the only route.** If the lone route between *A* and *B*
-  must cross a FACE_EXCLUDE face, the search refuses that step and (finding no
-  alternative) empties the heap → no cut. The exclusion is honoured even at the
-  cost of producing nothing.
+- **Excluded face on the only route.** There is no route, and nothing is cut.
 
-- **Excluded vert on the route.** A VERT_EXCLUDE vert is never stepped onto; the
-  search routes around it if it can, or fails if it cannot.
+- **Excluded vertex on the route.** It blocks a route along an edge and not one across a face
+  (§4.5).
 
-- **Concave intervening face.** The `closest-in-both-directions` rule (§4.3)
-  lets the route traverse a concave face without doubling into a notch, and the
-  always-on `check_degenerate` (§6) makes connect-verts drop any resulting
-  chord that fails the legality rule of [`CONNECT_VERTS.md`](CONNECT_VERTS.md)
-  §5.2. The route is then not cut on that face.
+- **Concave face.** The route can cross it several times. Connect-verts then drops each
+  chord that fails the legality rule of [`CONNECT_VERTS.md`](CONNECT_VERTS.md) §5.2.
 
-- **Non-planar strip.** The cutting plane (§3.3) is fitted once to the two
-  endpoints and their normals; on a strongly curved strip the plane may not
-  pass cleanly through every intervening face. The search still finds a route
-  while the faces' edges keep crossing the plane; where curvature carries a
-  face entirely off the plane the route cannot continue and the search fails.
-  This is the geometric limit of the single-plane model — the tool is built for
-  routes that stay reasonably near one plane.
+- **Curved surface.** There is one plane for the whole route, fitted at the two ends. If the
+  surface bends away so that no side of a face crosses the plane, the route cannot go on
+  there.
 
-- **Wire / isolated input.** A wire edge whose far endpoint is *B* and lies on
-  the plane is walked directly (§4.2, the vert-edge step) — the route can run
-  along wire. An isolated input vert with no incident faces or edges yields an
-  immediately-empty frontier → no route → no cut.
+- **Wire edges.** A route can run along a wire edge whose two ends are on the plane. It
+  cannot cross one, because only the sides of faces are tested for crossings. An isolated
+  vertex gives no route.
 
 ---
 
@@ -473,97 +580,81 @@ the cutting plane along the A→B run); the cutting itself is connect-verts'.
 
 ```rust
 fn connect_vert_pair(mesh: &mut Mesh, params: ConnectVertPairParams) -> EdgesOut {
-    // §3.1 — exactly-two gate.
-    if params.verts.len() != 2 {
-        return EdgesOut::empty();
-    }
-    let (a, b) = (params.verts[0], params.verts[1]);
-    if a.is_null() || b.is_null() {
-        return EdgesOut::empty();
-    }
-
-    // §3.2 — exclusion tags.
-    for &f in &params.faces_exclude { mark_face_exclude(mesh, f); }
-    for &v in &params.verts_exclude { mark_vert_exclude(mesh, v); }
-
-    // §3.3 — fit the cutting plane to A, B and their normals.
-    let plane = fit_cutting_plane(mesh, a, b);
-
-    // §4 — shortest-path search over partial routes, keyed on 3D length.
-    let mut heap = MinHeap::new();
-    heap.push(PathState::start(a, plane.dist_of(mesh, a)));
-    let mut best: Option<PathState> = None;
-    while let Some(state) = heap.pop_shortest() {
-        if state.last_element() == Element::Vert(b) {
-            best = Some(state); // §4.4 — target reached, shortest wins
-            break;
-        }
-        step_state(mesh, &plane, &mut heap, state); // §4.2 / §4.3
-    }
-
-    // §4.4 — no route: no cut.
-    let Some(route) = best else {
-        clear_marks(mesh);
+    // §3.1
+    let &[Some(a), Some(b)] = &params.verts[..] else {
         return EdgesOut::empty();
     };
+    let plane = fit_plane(mesh, a, b); // §3.3
 
-    // §5 — realise the route as verts (split crossed edges).
-    let mut route_verts: VertSet = VertSet::new();
-    for link in route.links_from_b_to_a() {
-        match link.element {
-            Element::Vert(v) => mark_route_vert(mesh, v, &mut route_verts), // §5.1
-            Element::Edge(e) => {
-                let t = plane.crossing_fraction(mesh, e);                   // §5.3
-                let v_new = split_edge_make_vert(mesh, e, t);               // §5.2
-                mark_route_vert(mesh, v_new, &mut route_verts);
-            }
+    // §4
+    let mut marked = MarkedElements::with(a);
+    let mut queue = RouteQueue::new(); // §4.4
+    queue.insert(State::start(a, mesh[a].position));
+    let route = loop {
+        let Some(state) = queue.take_shortest() else {
+            return EdgesOut::empty(); // no route
+        };
+        if state.last_element() == Element::Vertex(b) {
+            break state;
         }
-    }
-    mark_route_vert(mesh, a, &mut route_verts);
-    mark_route_vert(mesh, b, &mut route_verts);
+        let mut first = None;
+        // §4.2 and §4.3. Each step is added to `marked` before the next is looked for.
+        for_each_step(mesh, &plane, &params, &state, &mut marked, |element, arrival| {
+            let next = state.with_step(mesh, &plane, element, arrival); // §4.1
+            if first.is_none() {
+                first = Some(next);
+            } else {
+                queue.insert(next);
+            }
+        });
+        if let Some(next) = first {
+            queue.insert(next);
+        }
+    };
 
-    // §6 — delegate the cut to connect-verts.
-    let edges_out = connect_verts(mesh, ConnectVertsParams {
+    // §5
+    let mut route_verts = VertSet::from([a, b]);
+    for element in route.elements_from_last_to_first() {
+        match element {
+            Element::Vertex(v) => route_verts.insert(v),
+            Element::Edge(e) => {
+                let [p, q] = mesh[e].verts;
+                let t = plane.fraction(mesh[p].position, mesh[q].position);
+                route_verts.insert(split_edge_at(mesh, e, p, t)); // §5.3
+            }
+        };
+    }
+
+    // §6
+    connect_verts(mesh, ConnectVertsParams {
         verts: route_verts.in_storage_order(mesh), // not route order (§6)
         faces_exclude: params.faces_exclude.clone(),
-        check_degenerate: true, // always on for the pair form
-    });
-
-    clear_marks(mesh);
-    edges_out // §1 / §6 — forwarded verbatim
+        check_degenerate: true,
+    })
 }
 ```
 
-The Euler-operator inventory:
-
-- **SEMV** (`bmesh_kernel_split_edge_make_vert`, via `BM_edge_split`) — one
-  call per edge the route crosses (§5.2). The *only* topology
-  connect-vert-pair creates on its own.
-- Everything else — the face splits, the edge-reuse, the deferred
-  duplicate-face cleanup — is the connect-verts sub-pass (§6) and is documented
-  in [`CONNECT_VERTS.md`](CONNECT_VERTS.md) §6/§9.
-
-No vertex merge, no dissolve, no face kill outside connect-verts' own §6.3
-cleanup: connect-vert-pair is strictly additive (verts at crossings, then
-chords).
+The only topology change outside connect-verts is the edge split
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.1), once for each edge
+crossed.
 
 ---
 
 ## 9. Complexity
 
-Let the route touch `R` faces and cross `C` edges (so `C ≤ R`), and let the
-strip the search explores have `E` edges and `V` verts within the cutting
-plane's reach.
+Let the route pass across faces `R` times and cross `C` edges. A face that it crosses several
+times counts once for each pass, so `C ≤ R`. Let the strip the search explores have `E` edges
+and `V` verts within the cutting plane's reach.
 
-- **Route search (§4):** the touched-once rule (§4.1) bounds the total work at
+- **Route search (§4):** marking each element once (§4.1) bounds the total work at
   O(`E + V`) element visits; the heap operations add a log factor, giving
   O((`E + V`) log(`E + V`)) worst case. In practice the frontier stays small —
   the plane restriction prunes most of the mesh — so it behaves like a thin
   corridor walk.
 - **Route realisation (§5):** O(`C`) edge splits, each O(1) plus the per-loop
   customdata transfer the split performs.
-- **Cut (§6):** the connect-verts sub-pass over `R` candidate faces with two
-  anchors each — O(`R`) face-splits plus connect-verts' per-face pairing /
+- **Cut (§6):** the connect-verts sub-pass over at most `R` candidate faces, with
+  two anchors for each pass — O(`R`) face-splits plus connect-verts' per-face pairing /
   legality cost ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §10).
 
 Total: dominated by the route search on a large mesh (the corridor walk) and by
@@ -574,66 +665,28 @@ carrying UVs / colours.
 
 ## 10. Equivalence and testing
 
-Two connect-vert-pair implementations are compatible if, for every input mesh
-and vert pair, the post-operator meshes are **isomorphic per
-[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
+Two implementations agree if their meshes are isomorphic by
+[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md) after the same call. That needs the same
+route: the same plane (§3.3), the same steps (§4.2, §4.3), and the same order among equal
+lengths (§4.4). On a symmetric mesh another order cuts other faces. Both cuts are valid, but
+the meshes differ.
 
-- **`edges.out` enumeration order** — a set, forwarded from connect-verts (§6,
-  [`CONNECT_VERTS.md`](CONNECT_VERTS.md) §7); the canonical comparison ignores
-  it and compares the resulting mesh.
+With the arithmetic of §3.2 more can be compared: the bits of each new position, the slot and
+storage order of every element, the blended layers, and `edges.out` as a list. This is what
+the random search in the compat suite does, against a model written from §3 to §5. It leaves
+out the calls whose plane is undefined (§3.3).
 
-- **Crossing-vert positions** — the new verts lie on the cutting plane at the
-  computed crossing fractions (§5.3); two implementations must compute the same
-  plane (§3.3) and the same crossing fractions to land coincident verts (within
-  the comparison's float tolerance).
+Inputs that tell a wrong rule from the right one:
 
-- **Sub-face customdata identity** — inherited from connect-verts' SFME
-  customdata convention ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §11); pinning it
-  requires per-face / per-loop customdata on the source faces and matching the
-  route order between implementations.
-
-There is one subtlety unique to this operator: **the route the search returns
-must match** for the meshes to coincide. The route is determined by the cutting
-plane (§3.3), the closest-in-both-directions tie-handling (§4.3), and the
-shortest-length termination (§4.4). On a symmetric strip several equal-length
-routes may exist; an implementation must reproduce the same tie-break (the
-direction-bucketing of §4.3 and the heap's pop order) to land the *same* route,
-or the two meshes will differ in *which* faces were chorded even though both are
-valid cuts. Tests should therefore prefer **geometrically asymmetric** strips
-where the shortest route is unique, so the route is not a tie and the canonical
-comparison is unambiguous.
-
-Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
-
-- **Two verts sharing one face → degenerates to a single chord.** A `quad`
-  with verts 0 and 2 (the diagonal). The route is trivial; the result is one
-  face-split along the 0-2 diagonal — identical to connect-verts on the same
-  pair, and to one `face_split`. Pins the §7 share-a-face degeneracy.
-
-- **Two verts across a strip of faces → multi-face cut.** A `grid_3x3_faces`
-  (or a `two_quads_shared_edge`) with the two endpoint verts on opposite ends
-  of a run of faces. The route crosses the shared edge(s), splits each, and
-  connect-verts chords each face — a straight cut across the strip. Pins the
-  §2 / §5 / §6 multi-face path.
-
-- **Two adjacent verts → no cut.** Endpoints joined by an existing edge; the
-  route crosses no face and connect-verts' adjacency suppression draws no chord
-  ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §4.2). Pins the §7 already-adjacent
-  no-op.
-
-- **No route (disconnected) → no cut.** Two verts in separate components (e.g.
-  two disjoint quads): the search fails and the mesh is unchanged. Pins §4.4 /
-  §7 failure.
-
-- **`faces_exclude` blocks the route.** A strip whose only route crosses an
-  excluded face → no cut; contrast with the same strip and an empty
-  `faces_exclude` → the cut fires. The blocks/contrast pair pins the §3.2 /
-  §4.2 exclusion routing.
-
-The shared-face-degeneracy case and the strip case together exercise the two
-defining axes of connect-vert-pair: the single-chord delegation it shares with
-connect-verts, and the multi-face route search + edge-splitting that is unique
-to this operator.
+- two triangles that meet in a ridge over the segment: the cut passes the ridge where the
+  plane does, so its place shows `up` (§3.3);
+- a slanted segment with the normals along it, and one whose faces have no normal (§3.3);
+- two equal routes, with the faces stored in either order (§4.4);
+- a face that the plane crosses on both sides of the last point, and twice on one side, with
+  the nearest side already marked or not (§4.3);
+- a vertex exactly `1e-4` from the plane, and one farther off (§3.4);
+- an excluded vertex on the plane, reached along an edge or across a face (§4.5);
+- a route over a ridge near *A* that is longer than another one (§4.5).
 
 ---
 
@@ -644,8 +697,8 @@ to this operator.
   per-face, multi-vert, "draw chords between selected corners of one shared
   face" form; connect-vert-pair is the two-endpoint, path-finding form that
   *creates the verts* making the route a connect-verts problem and then calls
-  it. When the two input verts already share a face, connect-vert-pair reduces
-  to exactly one connect-verts chord (§7). The two share the **face-split
+  it. When the two input verts are corners of one face, the result is usually
+  the single connect-verts chord (§7). The two share the **face-split
   (SFME)** primitive and connect-verts'
   ([`CONNECT_VERTS.md`](CONNECT_VERTS.md)) entire §4–§6 cutting machinery.
 
@@ -653,7 +706,7 @@ to this operator.
   plane-driven cutter: it slices the *whole mesh* by an explicit caller-given
   plane, cutting every straddling edge and splitting every straddling face.
   Connect-vert-pair is the *targeted* counterpart — the plane is *fitted* to
-  two chosen endpoints (§3.3) and only the shortest in-plane *route* between
+  two chosen endpoints (§3.3) and only one in-plane *route* between
   them is cut, not the whole intersection. Both split straddling edges at the
   plane-crossing point and both split the faces along the seam; bisect-plane
   does it globally and unconditionally, connect-vert-pair does it along a single
