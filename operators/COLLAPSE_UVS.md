@@ -4,8 +4,8 @@ This document describes the **collapse-uvs** operation: BMesh's standalone
 "snap each connected UV island to its bounding-box midpoint" tool. Given a set
 of input **edges**, collapse-uvs walks the per-loop customdata layers that carry
 an interpolation rule (UV layers, colour layers — the *has-math* layers of
-[`COLLAPSE.md`](COLLAPSE.md) §6.1), finds the **islands** of like-valued corners
-that the input edges stitch together, and overwrites every corner of each island
+[`COLLAPSE.md`](COLLAPSE.md) §6.1), finds the **islands** of corners that a
+flood along the input edges gathers (§3), and overwrites every corner of each island
 with a single value: the **component-wise midpoint of the island's value range**
 (its axis-aligned bounding-box centre). Nothing topological changes — no vertex
 moves, no element is created or killed, no edge is relinked, no winding flips,
@@ -59,20 +59,39 @@ neither geometry nor winding, so nothing derived needs refreshing.
 ### 1.1 What the input edges mean
 
 The `edges` slot is **not** a list of corners to snap and **not** a face set.
-It is the **conduction graph** for the island flood: a corner joins an island
-only by being reached *across a marked input edge* from another corner already
-in that island, subject to the value-equality gate (§3). Concretely:
+It decides where the island flood can go (§3). Concretely:
 
-- An edge **in** the input set is a conductor: the flood may step across it,
-  pulling the like-valued corners on its two sides into the same island.
-- An edge **not** in the input set is a wall: the flood never crosses it, so
-  corners separated only by un-marked edges stay in distinct islands (or are
-  never visited at all).
+- An edge **in** the input set is a conductor: the flood goes along it inside
+  a face, and across it into another face where the corners agree.
+- An edge **not** in the input set does not carry the flood from one of its
+  ends to the other. It does not separate corners at one vertex: at each end of
+  a marked edge, every corner there with an equal value joins, in any face.
 
-So the input edge set chooses *which seams to dissolve* in UV space. Marking a
-single interior edge collapses the UV discontinuity (if any) straddling that one
-edge; marking a connected run of edges merges every like-valued corner along the
-whole run into one island and snaps them together.
+Marking an edge does not by itself remove a UV seam on it. Inside one face, the
+corners at the two ends of a marked edge go into one island whatever their UVs,
+with two exceptions: an earlier flood already took one of them, or the corner
+that the edge's loop runs to has a NaN ([`COLLAPSE.md`](COLLAPSE.md) §6.2).
+Between the two faces, corners are compared at each end, under the limit of
+[`COLLAPSE.md`](COLLAPSE.md) §6.2. For one marked edge `{v0, v1}` between two
+faces that run it in opposite directions, as neighbours with consistent winding
+do:
+
+| The two faces' UVs | Islands | Result |
+|---|---|---|
+| agree at both ends | one | all four corners get one midpoint |
+| agree at one end only | one | all four corners get one midpoint, so the difference at the other end is removed |
+| differ at both ends | two | each face's two corners get that face's midpoint, and the seam stays |
+
+For example, let face 0 have `(0.1, 0.2)` and `(0.5, 0.8)` at the two ends,
+and face 1 `(10.1, 10.2)` and `(10.5, 10.8)`. They differ at both ends, so
+face 0's corners become `(0.3, 0.5)` and face 1's `(10.3, 10.5)`. Before the
+operation the UVs also changed along the edge within each face; that is the
+spread it removes.
+
+Marking further edges can change the answer. A connected run of marked edges
+gathers every corner that the flood reaches along it into one island, and a
+marked boundary edge can bring in a side whose values differ at both ends
+([`COLLAPSE.md`](COLLAPSE.md) §6.2).
 
 A loop's *own* edge is the loop's `l.edge` — the edge from `l.vert` to
 `l.next.vert`. A loop **seeds** a flood iff its own edge is a marked input edge
@@ -107,7 +126,8 @@ The midpoint is `(min + max) / 2` **per scalar component independently** — *no
 a mean, *not* a vector norm, *not* "the most central corner". This is the §6.3
 snap of [`COLLAPSE.md`](COLLAPSE.md) verbatim; see §6.4 there for a worked
 example that distinguishes the midpoint `(0.20, 0.50)` from the mean
-`(0.1667, 0.40)` on a three-corner island.
+`(0.1667, 0.40)` on a three-corner island. Byte colours are halved and cut to
+whole bytes before the sum, so they can land below the midpoint (§6.3 there).
 
 The corner **vertices**, **edges**, and **loop cycles** are all unchanged. Each
 loop still sits at the same vertex, bounded by the same edges, in the same place
@@ -126,30 +146,20 @@ only as far as needed to fix collapse-uvs's behaviour:
 - **Seeding.** A loop `l` seeds an island flood iff its own edge `l.edge` is a
   marked input edge. A global visited-set guarantees each loop is emitted once,
   so each island is flooded exactly once however its loops are first reached.
-- **Two gates.** From a seed, the flood expands around **both** endpoint
-  vertices of the marked edge, walking the **full fan** of loops at each vertex
-  (every corner of every face meeting there). A candidate corner joins iff
-  **both**:
-  1. the **edge-mask gate** — the candidate's connecting edge is itself a marked
-     input edge when the candidate sits at the far vertex (waived when it sits
-     at the pivot vertex; with the boundary refinement of §6.2);
-  2. the **value-equality gate** — the candidate's corner value *at the pivot
-     vertex* already equals the pivot's value under the layer's tolerant equals
-     test.
+- **Expansion.** From a loop on a marked edge, the flood looks at every corner
+  at both ends of that edge, in every face there, and at the loops on those
+  corners' edges. A loop joins if its value at that vertex equals the value
+  of the corner the flood came from. A loop that starts at the other end of
+  its edge must also be on a marked edge. A loop on a marked boundary edge
+  that runs into the vertex joins without a comparison. §6.2 there has the
+  exact steps, and the limit within which two values are equal.
 - **Per layer, independently.** The flood is re-run per participating layer
   (§4). A corner's UV island and its colour island are computed separately and
   need not coincide.
 
-The **decisive** property collapse-uvs inherits is the value-equality gate: a
-single run of marked edges can host **several islands within one layer**, one
-per distinct pre-existing value at the connecting corners. A UV **seam** that
-crosses a marked edge — the two sides carry different UVs — stays as **two**
-islands and is snapped **separately**, preserving the seam. Collapse-uvs does
-not weld a seam shut; it snaps each side's spread to that side's own midpoint.
-
-This is why the operator is "collapse *UVs*", not "collapse corners": it never
-*merges* the distinct UV values that a seam carries — it only tightens each
-already-coherent island down to a point.
+One run of marked edges can therefore have several islands in one layer. The
+two sides of a marked edge that is a UV seam stay apart when their UVs differ
+at both of its ends, and each is snapped to its own midpoint (§1.1).
 
 > **Primitive loopmesh will need.** Exactly the §6.2 loop-island flood helper —
 > parameterised by the marked-edge mask, the layer offset, and the layer's
@@ -172,7 +182,7 @@ that satisfies the has-math predicate** — the same predicate of
   its own independent island flood.
 - **Color** (float RGBA) and **byte colour** (8-bit RGBA) layers — participate.
   Collapse-uvs snaps colour islands by the same component-wise midpoint over the
-  four channels.
+  four channels, with the byte arithmetic of §6.3 there for byte colour.
 - **Float (scalar)**, **Float3**, legacy non-math UV maps, ints/bools/strings —
   **skipped** entirely (they interpolate, or not, but carry no equals/min-max —
   see §6.1 there). Left byte-for-byte untouched.
@@ -209,9 +219,9 @@ fn collapse_uvs(mesh: &mut Mesh, params: CollapseUvsParams) {
 
     // 5.2 For every participating per-loop layer, flood-and-snap independently.
     for layer in mesh.loop_layers().filter(|l| layer_is_has_math(l.cd_type)) {
-        // Seed at every loop whose own edge is a marked input edge; flood with
-        // the §6.2 edge-mask + value-equality gates; snap each island with the
-        // §6.3 component-wise midpoint. A global visited-set scopes the layer.
+        // Seed at every loop whose own edge is a marked input edge; flood by the
+        // steps of §6.2; snap each island by §6.3 before looking for the next
+        // seed. One visited-set serves the whole layer.
         let mut visited = LoopSet::new();
         for face in mesh.faces() {
             for l in mesh.loops_of_face(face) {
@@ -239,12 +249,24 @@ change**. Some load-bearing properties:
   per component over an island, so the value every island lands on is
   independent of the order its loops were visited (the flood order does not
   change the bounding box). Two implementations that flood in different orders
-  reach the same per-island midpoint.
-- **Idempotence.** Running collapse-uvs twice with the same input edges is the
-  same as running it once: after the first pass every island's corners already
-  share one value, so the second pass's range is a single point and the midpoint
-  is that point. Collapse-uvs is idempotent (it is **not**, in general, its own
-  inverse — it is lossy: the original spread cannot be recovered).
+  reach the same per-island midpoint. The exception is an island with a NaN in a
+  UV, where only the values gathered after the last NaN count
+  ([`COLLAPSE.md`](COLLAPSE.md) §6.3, with the order in §6.2). The order of the
+  seeds can matter, because a later flood compares values that an earlier snap
+  may have changed ([`COLLAPSE.md`](COLLAPSE.md) §6.2).
+- **A second run can change the values again.** It reads the values of the
+  first run, by the same rules:
+  - Byte colour: each odd channel goes down by one, because both halves drop
+    their fraction ([`COLLAPSE.md`](COLLAPSE.md) §6.3). A first result of
+    `(5, 11, 225, 127)` becomes `(4, 10, 224, 126)`. If the islands
+    stay the same, a third run changes nothing more. A lowered value can also
+    become equal to a neighbouring corner's, and then the islands join on the
+    next run.
+  - UV and float colour: an island whose corners share one value keeps it,
+    except for a float-colour component that is not positive. A negative one is
+    halved again, and a 0 stays within about `1.2e-38` of 0 (§6.3 there). Two
+    islands that touch and whose midpoints are now within the limit of §6.2
+    join, and move to a common midpoint.
 
 ### 5.1 Why it must run as one snap per island, not per edge
 
@@ -294,13 +316,13 @@ Building on `bmesh-compat-tests/src/fixtures.rs`, decorating each with
   layer, not from any structural change.
 
 - **Seam preserved — two islands, snapped separately (real pin).** A
-  `two_quads_shared_edge` whose two faces carry **different** UVs at the shared
-  edge (a genuine UV seam). Marking the shared edge keeps the two sides as two
+  `two_quads_shared_edge` whose two faces carry **different** UVs at both ends of
+  the shared edge (§1.1). Marking the shared edge keeps the two sides as two
   islands (§3, value-equality gate) and snaps each to *its own* side's midpoint;
   the seam survives. A regression that welds the seam (one island over both
   sides) lands a single midpoint on all corners and diverges here.
 
-- **Unmarked edge is a wall — no flood (contrast).** The same like-valued
+- **No marked edge, no flood (contrast).** The same like-valued
   fixture run with the shared edge **not** in the input set. With no marked edge
   the flood never seeds across it, the two faces stay independent, and (absent
   any within-face marked edge) nothing snaps. Pins that the input-edge set, not
@@ -324,9 +346,9 @@ Building on `bmesh-compat-tests/src/fixtures.rs`, decorating each with
   layer is created. A topology-only no-op check; documents the absent-layer
   branch.
 
-- **Idempotence (documented + scaffoldable).** Running collapse-uvs twice with
-  the same input edges yields the same result as once (§5). A UV-capturing
-  comparison of the once-collapsed against the twice-collapsed mesh confirms it.
+- **Two runs.** On the UVs of the headline case a second run with the same edges
+  changes nothing. On a byte-colour layer whose first result has an odd
+  channel, it lowers that channel by one (§5). Compare after each run.
 
 ### 6.2 Canonical-form coverage note — loop-layer capture is mandatory
 
@@ -344,8 +366,8 @@ captured specs. The same coverage rule the `collapse` `uvs = true` rows follow
 midpoint.
 
 **Fixtures must seed a genuine value spread on each island.** If an island's
-corners already share one value, its bounding box is a point and the snap is a
-no-op — a correct collapse and a do-nothing implementation are indistinguishable
+corners already share one value, its bounding box is a point and the snap of a
+UV is a no-op — a correct collapse and a do-nothing implementation are indistinguishable
 on that island (a false pass). Every value-pinning scaffold above seeds **a
 spread of distinct corner values within the island** so the midpoint genuinely
 differs from each corner's original value, and (for the seam case) seeds
@@ -358,27 +380,27 @@ differs from each corner's original value, and (for the seam case) seeds
 - **Single marked edge, coherent corners.** Floods the like-valued corners its
   two endpoints reach into one island and snaps them; the minimal observable
   case.
-- **Connected run of marked edges.** Floods every like-valued corner along the
+- **Connected run of marked edges.** Floods every corner that §3 reaches along the
   run into one island (across all conducting edges) and snaps once — *not*
   several pairwise edge averages (§5.1).
-- **UV seam across a marked edge.** The two sides stay as two islands (§3) and
-  are snapped separately; the seam is preserved.
+- **UV seam across a marked edge.** If the sides differ at both ends they stay
+  two islands and the seam is preserved; if they agree at one end they are one
+  island and it is not (§1.1).
 - **Multiple UV / colour layers.** Each participating layer is flooded and
   snapped independently (§4); all are collapsed, not just the active/first one.
 - **No has-math loop layer.** Whole-operator no-op via the early-out (§4.1) — no
   error, no layer created.
 - **Non-participating loop layers (scalar Float, Float3, legacy UV).** Left
   untouched — only has-math layers are snapped (§4).
-- **Single-corner island.** A loop reached as an island of one (its corner value
-  is its own min and max) snaps to its own value — a no-op on that island. No
-  arity special-casing.
+- **Single-corner island.** The corner's value is its own min and max. A UV keeps
+  its value. An odd byte goes down by one, and a negative float-colour
+  component is halved ([`COLLAPSE.md`](COLLAPSE.md) §6.3).
 - **Loop / wire elements in input.** The input slot is an **edge** buffer; a
   wire edge with no incident loops conducts nothing (no loops seed from it) and
   contributes no island. A loose vertex cannot appear in an edge buffer.
 - **Empty input.** No edges marked — no seed loops — a no-op.
-- **Double application.** Idempotent: the second run finds each island already
-  collapsed to a point and snaps it to itself (§5). Not its own inverse — the
-  snap is lossy.
+- **Double application.** A second run lowers odd bytes by one and can join
+  islands that the first run brought close together (§5).
 
 ### 7.1 Topology-invariance and the no-op-under-topology framing
 

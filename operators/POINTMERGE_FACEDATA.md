@@ -40,7 +40,7 @@ distinction; the rest of the document elaborates each row.
 |---|---|---|
 | Input slots | `verts` only | `verts` **and** `vert_snap` (a single vert) — §1 |
 | What the average is computed over | **every** corner incident to **any** selected vert (the whole `verts` pool) | **only** the corners of the single `vert_snap` (§3) |
-| The averaging rule | component-wise **bbox midpoint**, `(min + max) / 2` | true **arithmetic mean**, `(Σ value) / count` (§2) |
+| The averaging rule | component-wise **bbox midpoint**, `(min + max) / 2` | true **arithmetic mean**, `Σ (value / count)` (§2), with each term cut to a byte on byte colours (§3) |
 | Where the result is written | back onto the **same** corners it was gathered from (every selected vert's corners) | onto the corners of the **`verts`** set — a *different* set from `vert_snap` (§4) |
 | Which layers are *averaged* | every has-math loop layer | every has-math loop layer (the `vert_snap` average — §3) |
 | Which layers are *written to targets* | only the has-math loop layers | **every** per-loop layer — the whole CD block is block-copied (§4.1) |
@@ -144,6 +144,9 @@ fixture that adds a duplicate-valued corner at the snap vertex moves the mean
 (toward that value) but not the midpoint. The mean is therefore the discriminating
 quantity in a fixture engineered so the two diverge (§7).
 
+On a byte-colour layer the scaled values are cut to whole bytes before they are
+added, so the result can be well below the exact mean (§3).
+
 ### 2.1 Empty snap vertex — the divisor guard
 
 If the snap vertex has **no** incident faces (`tot == 0`) — a loose vertex, or a
@@ -171,11 +174,34 @@ The reduction is the scale-then-sum form of the mean (§2):
    `1 / tot`.
 2. Add each scaled corner *other than* `l_first` into `l_first`.
 
-After the two steps `l_first` holds `(Σ value) / tot` — the per-component mean of
-the snap vertex's corners. This happens **per has-math layer**: `l_first`'s UV
-becomes the mean of the snap vertex's corner UVs, its colour becomes the mean of
-the snap vertex's corner colours, each computed independently from that layer's
-values alone (§3.1).
+For UVs and float colours `l_first` then holds `(Σ value) / tot`, the
+per-component mean of the snap vertex's corners. Each has-math layer is reduced
+from its own values alone (§3.1).
+
+The factor is one single-precision number: `1.0 / tot`, rounded to an `f32`. Every
+corner is multiplied by it, in every layer type.
+
+A byte colour becomes a byte again when it is scaled, before anything is added.
+For each channel:
+
+1. Convert the byte to `f32`, multiply by the factor in `f32`, and drop the
+   fraction. The result is stored in the corner.
+2. Add the stored bytes. The sum never exceeds 255, so it does not wrap.
+
+Four corners, with a factor of 0.25:
+
+| Corner values | Scaled bytes | Sum | Exact mean |
+|---|---|---|---|
+| 5, 7, 9, 11 | 1, 1, 2, 2 | 6 | 8 |
+| 10, 20, 30, 41 | 2, 5, 7, 10 | 24 | 25.25 |
+| 255, 255, 255, 255 | 63, 63, 63, 63 | 252 | 255 |
+| 0, 255, 128, 1 | 0, 63, 32, 0 | 95 | 96 |
+
+Equal corners do not keep their value either, unless it is a multiple of `tot`.
+Even a multiple can be lost, because the rounded factor can be below the exact
+one. With 41 corners that all hold 41, each product is `0.99999994` and is
+cut to 0, so the sum is 0. With 82 in all of them each is cut to 1 and the sum
+is 41. But 123 gives exactly 3 after rounding, and the sum is 123.
 
 ```rust
 fn average_snap_corners(mesh: &mut Mesh, vert_snap: Vert) -> Option<Loop> {
@@ -189,7 +215,8 @@ fn average_snap_corners(mesh: &mut Mesh, vert_snap: Vert) -> Option<Loop> {
     for l in mesh.loops_of_vert(vert_snap) {      // the snap vertex's loop fan
         let first = *l_first.get_or_insert(l);
         for layer in mesh.loop_layers().filter(|l| layer_is_has_math(l.cd_type)) {
-            // Scale THIS corner down by 1/tot, in place.
+            // Scale THIS corner down by 1/tot, in place. A byte colour is
+            // stored as trunc(f32(byte) * fac) here, before the sum.
             mesh.scale_loop_value(l, layer, fac);
             // Accumulate it into l_first (l_first's own scaled value stays as-is).
             if l != first {
@@ -214,7 +241,9 @@ states for its pooling.
 
 Step 1 scales **every** snap-vertex corner down by `1 / tot` in place, including the
 corners that are **not** `l_first`. Those corners are left holding `value / tot` —
-a scaled-down fraction, not a meaningful value — at the end of phase one. They are
+a scaled-down fraction, not a meaningful value — at the end of phase one. On a byte
+colour that is the scaled byte of §3: of four corners, one with
+`(9, 30, 255, 128)` is left with `(2, 7, 63, 32)`. They are
 **only** corrected if phase two later overwrites them, which happens **iff the snap
 vertex is a member of the `verts` set** (§4 / §5). In the common calling convention
 (`vert_snap ∈ verts`) the broadcast in phase two stamps the averaged block over
@@ -382,13 +411,14 @@ change**. Load-bearing properties:
   [`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5 documents the
   exact, fully-reproducible rule that determines it — so aligning the loop-fan
   first corner is a construction-order alignment, not a tolerance question.
-- **Idempotence (in the overlap case).** With `vert_snap ∈ verts`, running the
-  operator twice equals running it once: after the first pass every snap-vertex
-  corner (and every target corner) already carries `l_first`'s block, so the second
-  pass's mean is computed over corners that all share one value — the mean of `k`
-  copies of one value is that value — and the broadcast re-stamps the same block.
-  The operator is idempotent in this regime (and is **not** its own inverse — it is
-  lossy: the original per-corner spread cannot be recovered).
+- **A second run (in the overlap case).** With `vert_snap ∈ verts`, every corner of
+  the snap vertex has the same value after the first run. The second run scales and
+  adds those copies. For UVs and float colours the result is the same value, to
+  within float rounding. For byte colours it is `tot` times the scaled byte (§3),
+  which is lower unless the value is a multiple of `tot`, and can be lower even
+  then (§3): with four corners, a first
+  result of `(6, 24, 252, 95)` becomes `(4, 24, 252, 92)`. Layers that are only
+  copied do not change again.
 
 ---
 
@@ -398,7 +428,8 @@ change**. Load-bearing properties:
   guard, regardless of what `verts` names. No average, no broadcast, no layer
   created, no error.
 - **Single-corner snap vertex (`tot == 1`).** `fac = 1`, the lone corner is its own
-  mean (scaled by 1, no other corner to add), so `l_first` keeps its original value.
+  mean (scaled by 1, no other corner to add), so `l_first` keeps its original value,
+  odd bytes included.
   The broadcast then stamps that value onto the target corners. The "average" is a
   pass-through; the broadcast is the only observable effect.
 - **`vert_snap ∈ verts` (common).** The snap vertex's whole fan ends up on the mean
@@ -426,8 +457,9 @@ change**. Load-bearing properties:
   absence of a has-math layer is **not** a whole-op no-op: the block copy still fires
   on the non-has-math layers. (If there are *no* per-loop layers at all, the block
   copy has nothing to copy and the operator is a no-op.)
-- **Double application (overlap case).** Idempotent (§6): the second pass finds every
-  corner already on `l_first`'s block.
+- **Double application (overlap case).** UVs and float colours keep the first
+  result, to within rounding. A byte channel goes down again unless `tot`
+  times its scaled byte gives the same value (§6).
 
 ### 7.1 Topology-invariance and the no-op-under-topology framing
 
@@ -484,7 +516,7 @@ specs. The same coverage rule the average-vert-facedata, collapse-uvs, and
 rotate-uvs rows follow applies here.
 
 **Fixtures must seed a genuine value spread.** If the snap vertex's corners already
-share one value, their mean is that value and the broadcast is a no-op on a fixture
+share one UV, their mean is that UV and the broadcast is a no-op on a fixture
 whose targets already carry it — a correct average and a do-nothing implementation
 become indistinguishable (a false pass). Every value-pinning scaffold seeds **a
 spread of distinct corner values** at the snap vertex (so the mean genuinely differs
@@ -545,9 +577,10 @@ Building on `bmesh-compat-tests/src/fixtures.rs`, decorating each with `with_loo
   the average is a pass-through (`fac = 1`), and the broadcast stamps that one value
   onto the target corners. Isolates the broadcast from the averaging.
 
-- **Idempotence in the overlap case (§6).** With `vert_snap ∈ verts`, running the
-  operator twice yields the same result as once. A UV-capturing comparison of the
-  once-applied against the twice-applied mesh confirms it.
+- **Two runs in the overlap case (§6).** With `vert_snap ∈ verts`, a second run
+  leaves a UV layer as it is. It lowers a byte-colour channel whose first result is
+  not a multiple of the corner count, and can lower a multiple too (§3). Compare
+  after each run.
 
 ---
 

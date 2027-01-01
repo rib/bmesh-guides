@@ -953,7 +953,7 @@ its Euler-operator core:
     bounding-box midpoint" tool. Takes an input *edge* set and, for **every**
     per-loop customdata layer that carries an interpolation rule (the *has-math*
     UV and colour layers of [`COLLAPSE.md`](operators/COLLAPSE.md) §6.1), finds
-    the **islands** of like-valued corners the input edges stitch together and
+    the **islands** of corners that a flood along the input edges gathers and
     overwrites each island's corners with the **component-wise midpoint** of the
     island's value range (its axis-aligned bounding-box centre). It changes **no**
     topology — no vertex moves, no element is created or killed, no winding flips
@@ -963,11 +963,11 @@ its Euler-operator core:
     vertex-merging `collapse` operator: collapse-uvs is "that sub-pass, standalone,
     with the weld removed" — the **identical** island flood (§6.2 there) and
     min/max-midpoint snap (§6.3 there), minus the topology surgery. The chapter
-    covers the input-edges-as-conduction-graph model (§1.1), the seam-preserving
-    value-equality flood gate (§3), the **all-has-math-layers** iteration that
+    covers what marking an edge does to a UV seam (§1.1), the island flood and its
+    value comparison (§3), the **all-has-math-layers** iteration that
     distinguishes it from the `faces`-driven single-active-layer permuting siblings
     [`reverse_uvs`](operators/REVERSE_UVS.md) / [`rotate_uvs`](operators/ROTATE_UVS.md)
-    (§4), the no-participating-layer early-out (§4.1), idempotence and
+    (§4), the no-participating-layer early-out (§4.1), what a second run changes and
     topology-invariance (§5), and the **mandatory loop-layer capture** for
     meaningful A/B testing — collapse-uvs is a no-op under a topology-only
     canonical form (§6.2 / §7.1). Adds **no Euler operator**; cross-links
@@ -990,17 +990,18 @@ its Euler-operator core:
     [`COLLAPSE.md`](operators/COLLAPSE.md) §6.3, but differs in the **gather**
     (verts' loop fan, **no** value-equality gate) and the **pooling scope** (one
     global bounding box over the whole input set, **not** per island and **not**
-    per vert), so unlike collapse-uvs it **flattens** a UV seam meeting at a
-    selected vert rather than preserving it. The chapter covers the
-    input-verts-as-pivots model (§1.1), the gateless per-vert loop-fan gather
+    per vert), so it **flattens** every UV seam meeting at a selected vert, where
+    collapse-uvs keeps one whose sides differ at both ends of the marked edge. The
+    chapter covers the input-verts-as-pivots model (§1.1), the gateless per-vert
+    loop-fan gather
     (§3), the **global single-pool** scope and its per-vertex-pool contrast
     (§4 / §4.1), seam flattening (§4.2), the all-has-math-layers iteration (§5),
-    the no-participating-layer early-out (§5.2), idempotence and
+    the no-participating-layer early-out (§5.2), what a second run changes and
     topology-invariance (§6), and the **mandatory loop-layer capture** for
     meaningful A/B testing — the operator is a no-op under a topology-only
     canonical form (§7.1 / §8.1). Adds **no Euler operator**; cross-links
-    [`COLLAPSE_UVS.md`](operators/COLLAPSE_UVS.md) as the edge-driven,
-    seam-preserving sibling and [`COLLAPSE.md`](operators/COLLAPSE.md) §6.3 as the
+    [`COLLAPSE_UVS.md`](operators/COLLAPSE_UVS.md) as the edge-driven
+    sibling and [`COLLAPSE.md`](operators/COLLAPSE.md) §6.3 as the
     canonical home for the shared snap primitive.
 
 46. **[`POINTMERGE_FACEDATA.md`](operators/POINTMERGE_FACEDATA.md)** — the
@@ -1023,7 +1024,7 @@ its Euler-operator core:
     guard (§2), phase-one averaging and the transient state of the snap vertex's other
     corners (§3), phase-two whole-block broadcast (§4 / §4.1), the
     `vert_snap ∈ verts` overlap convention (§5), the end-to-end algorithm and
-    idempotence (§6), edge cases (§7), and the **mandatory loop-layer capture** for
+    what a second run changes (§6), edge cases (§7), and the **mandatory loop-layer capture** for
     meaningful A/B testing — the operator is a no-op under a topology-only canonical
     form (§7.1 / §8.1). Adds **no Euler operator**; cross-links
     [`AVERAGE_VERT_FACEDATA.md`](operators/AVERAGE_VERT_FACEDATA.md) as the

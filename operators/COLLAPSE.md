@@ -38,7 +38,7 @@ which is where that component's survivor lands.
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
 | `edges` | edge set | (required) | The edges whose endpoints are to be merged. The set seeds the connected-component flood (§3): every vertex reachable from an input edge by walking only *other input edges* ends up in the same component and fuses to one survivor. An edge not in the set is invisible to the flood. |
-| `uvs` | bool | `false` | When set, per-loop customdata that carries an interpolation rule (UVs, vertex colours) is **blended to the component centroid in UV/colour space** *before* the topology merge, via the companion `collapse_uvs` pass (§6). When clear, no customdata blend runs and the loop customdata that survives is whatever weld-verts copies through unchanged. |
+| `uvs` | bool | `false` | When set, per-loop customdata that carries an interpolation rule (UVs, vertex colours) is snapped, island by island, to the midpoint of the island's value range before the topology merge, via the companion `collapse_uvs` pass (§6). When clear, no customdata blend runs and the loop customdata that survives is whatever weld-verts copies through unchanged. |
 
 The operator declares **no output slot**. Its only visible effect is the
 mutated mesh: every input-edge shell reduced to a single vertex at its
@@ -67,28 +67,26 @@ caller-supplied point.
 
 ## 2. The structural picture
 
-The simplest case: one input edge between two regular faces.
+The simplest case: one input edge between two quads.
 
 ```
-   before (input set = { e }):           after:
+   before (input set = { e }):        after:
 
-   +-------+-------+                      +------+------+
-   |       |       |                      |      |      |
-   |  f_a  e  f_b  |          -->         | f_a  |  f_b |
-   |       |       |                      | tri  |  tri |
-   +--v0---+--v1---+                      +-----v_m-----+
-
-   e = {v0, v1} is the lone input edge.   v0 and v1 fuse to v_m at the
-                                          midpoint of {v0, v1}; f_a and
-                                          f_b each lose a corner and (if
-                                          they were quads) become tris.
+   a1 ----- v1 ----- b1               a1           b1
+   |        |        |                |  \       /  |
+   |  f_a   e   f_b  |       -->      |f_a  v_m  f_b|
+   |        |        |                |  /       \  |
+   a0 ----- v0 ----- b0               a0           b0
 ```
 
-The shared edge is drawn schematically end-on: only its two endpoints
-`v0` and `v1` are the input-edge endpoints that fuse. The two top
-corners belong to the *outer* boundary of `f_a` / `f_b`, are not part of
-the input edge, and stay put — they are not labelled because nothing
-happens to them.
+`e = {v0, v1}` is the common edge of the two faces, with one endpoint at
+each end. The edge is removed, and the faces become the triangles
+`(a0, v_m, a1)` and `(b0, b1, v_m)`, which share only the vertex `v_m`. The
+four outer corners `a0`, `a1`, `b0` and `b1` do not move.
+
+`v_m` is not a new vertex. It is whichever of `v0` and `v1` survives (§4.2),
+moved to the midpoint of `e`; the diagram renames it because its position
+changed.
 
 `v0` and `v1` are the whole connected component; their centroid is the
 edge midpoint; both map onto a single survivor at that midpoint. The two
@@ -105,18 +103,16 @@ same way but to *one* point for the whole component:
 ```
    before (input set = { e0, e1, e2 }):        after:
 
-     v0 --e0-- v1 --e1-- v2 --e2-- v3            v_m   (single survivor)
-
-   four verts, three input edges, all in        all four verts fuse to
-   one connected component.                      the centroid of
-                                                 {v0, v1, v2, v3}.
+     v0 -e0- v1 -e1- v2 ----e2---- v3            v_m   (single survivor)
+     x=0     x=1     x=2           x=6           x=2
 ```
 
-All four verts are one component (each input edge connects to the next
-through a shared vertex), so the centroid is the average of all four
-positions and a single survivor lands there. This is *not* three
-independent pairwise collapses to three different midpoints — it is one
-component, one centroid, one survivor.
+All four vertices are one component, because each input edge meets the next
+at a shared vertex. They fuse to one survivor at one centroid, not to three
+pairwise midpoints. The centroid counts a vertex once for each input edge on
+it (§4.1), so the weights here are 1, 2, 2, 1 and the divisor is 6:
+`(0 + 2*1 + 2*2 + 6) / 6 = 2`. The plain average of the four positions would
+be `9 / 4 = 2.25`.
 
 The per-element delta is best stated per component. For a component with
 `k` vertices and any number of input edges among them:
@@ -266,12 +262,20 @@ yielded edge.
                  •
                  v3
 
-   A non-input edge incident to any of these verts is NOT stepped
-   across — it is invisible to the flood — so it neither extends the
-   component nor merges. Its far vertex stays put and its connection to
-   the (now-merged) survivor is re-pointed by the weld (§5 of
-   WELD_VERTS.md), not by the flood.
 ```
+
+The flood does not step across a non-input edge, so such an edge never
+extends a component. Its far vertex can still be in a component, reached by
+another route over input edges. The weld ([`WELD_VERTS.md`](WELD_VERTS.md)
+§5) then decides what happens to the edge:
+
+- Far vertex in no component: the vertex stays where it is and the edge now
+  ends at the survivor. If the survivor already has an edge to that vertex,
+  the two merge into one.
+- Far vertex in another component: the edge joins the two survivors, and
+  merges with any other edge that does.
+- Far vertex in the same component: both ends weld to one survivor, and the
+  edge is removed although it was not in the input.
 
 Properties of the flood worth stating precisely:
 
@@ -318,10 +322,10 @@ follows in §6.4. The salient framing facts:
   reaps loops at collapsed corners, the *surviving* loops already carry
   the blended value.
 - It is a **per-scalar-component min/max midpoint**, not a true average of
-  every loop value (§6.3). For a two-loop island this coincides with the
+  every loop value (§6.3). For two float values this coincides with the
   mean; for larger islands it is the centre of the value's bounding box,
   which a parity implementation must match rather than substituting a
-  mean.
+  mean. Byte colours are also cut to whole bytes on the way (§6.3).
 - With `uvs` **clear**, none of this runs; the loop customdata that
   survives is whatever weld-verts copies through from the original
   loops unchanged ([`WELD_VERTS.md`](WELD_VERTS.md) §5.4).
@@ -342,14 +346,15 @@ only on those that satisfy a single predicate, here called
 **has-math**. A layer is has-math iff its element type provides *all
 five* of these value operations:
 
-1. **equals** — a tolerant value-equality test between two values of the
-   layer (used by the island flood, §6.2).
+1. **equals** — whether two values of the layer count as the same. The
+   island flood uses it; the measure and limit for each type are in §6.2.
 2. **add** — component-wise addition of one value into another.
 3. **multiply** — scaling a value by a scalar factor.
-4. **init-min-max** — seed a running min accumulator to `+∞` and a
-   running max accumulator to `−∞` (in practice a large sentinel such
-   as `±1e30` for floats, or the type's saturating extremes — `255`/`0`
-   per channel for an 8-bit colour).
+4. **init-min-max** — set the running min and max to their start values. A
+   UV starts at `+1e30` and `−1e30`, and a byte colour at 255 and 0. A float
+   colour starts at the largest finite float for the min, but at the
+   smallest positive normal float (about `1.18e-38`) for the max, which
+   matters when every value is negative (§6.3).
 5. **do-min-max** — fold one value into the running (min, max)
    accumulators component-wise.
 
@@ -383,6 +388,8 @@ Two non-obvious consequences worth stating, because a naive
   reason — it has an interpolation rule but no equals/min-max, so it is
   skipped. Only the four-channel colour and two-channel UV (and the
   8-bit colour) types qualify.
+- A byte-colour layer is blended because of its type. Whether the
+  application uses it as a colour makes no difference.
 
 The early-out: if *no* per-loop layer is has-math, the whole pass
 returns immediately and the result is identical to `uvs = false`
@@ -396,67 +403,130 @@ returns immediately and the result is identical to `uvs = false`
 
 ### 6.2 Which loops form an island — the loop-data island flood
 
-The blend's island is **not** simply "every loop touching a marked
-edge". It is a flood with two gates — an **edge-mask** gate and a
-**value-equality** gate — and getting either wrong changes membership.
+An island is the set of loops that one flood reaches. The flood moves from
+vertex to vertex along marked edges only. At each vertex it visits it
+compares the corners of all the faces there.
 
-**Seeding.** Iterate every loop of every face. A loop `l` seeds an
-island flood iff its own edge `l.edge` (the edge from `l.vert` to
-`l.next.vert`) is a **marked input edge**. Loops whose edge is not an
-input edge never seed (but may still be *pulled into* an island that a
-seed reaches — see below). Each loop is visited at most once across the
-whole pass (a global visited-set), so each island is flooded exactly
-once regardless of which of its loops is reached first.
+**Seeding.** Take the faces in storage order, and the loops of each from its
+first. A loop `l` seeds a flood if its own edge `l.edge` (from `l.vert` to
+`l.next.vert`) is marked and no earlier flood of this layer visited `l`. An
+unmarked loop never seeds, but a flood can reach it. Each island is snapped
+(§6.3) before the next seed is looked for, so a later flood compares against
+values that earlier islands may already have changed.
 
-**Expansion step.** Pop a loop `l` from the flood frontier. If `l.edge`
-is *not* a marked input edge, `l` is a leaf: it contributes its value to
-the island (it was admitted by some earlier step) but expands no
-further. Otherwise `l.edge` is marked, and `l` expands from **both** of
-its edge's endpoints. For each **pivot** in `{ l, l.next }` (the loop at
-each end of `l.edge`):
+**Expansion.** Take a loop `l` off the frontier. If `l.edge` is unmarked, `l`
+stays in the island and goes no further. Otherwise expand from two pivots,
+`l` and `l.next`, which sit at the two ends of `l.edge`. For each `pivot`,
+take each edge at `pivot.vert` and look at the loops on it. A loop that an
+earlier step or flood visited is passed over.
 
-- Take `pivot.vert`, the pivot's vertex, and let `pivot_value` be the
-  pivot loop's value in this layer.
-- Walk **every loop `r` incident to `pivot.vert`** — the full fan of
-  loops around that vertex (its disk's worth of corners), in both
-  directions, across every face meeting there. This is an
-  *around-the-vertex* walk, not a single radial step across one edge.
-- For each candidate `r` not already visited, admit it to the island
-  **iff both gates pass**:
-  1. **Edge-mask gate.** If `r` sits at the *far* vertex of its own edge
-     relative to the pivot (i.e. `r.vert != pivot.vert`), then `r.edge`
-     must itself be a marked input edge. If `r` sits *at* the pivot
-     vertex (`r.vert == pivot.vert`), this gate is waived. (A boundary
-     refinement: a loop reachable only as the *previous* loop around a
-     boundary edge is also admitted when that previous edge is a marked
-     boundary input edge — this catches the winding-dependent case where
-     no loop's own `edge` field references the boundary edge from the
-     pivot's side.)
-  2. **Value-equality gate.** Let `r_value` be `r`'s value if
-     `r.vert == pivot.vert`, else the value of `r.next` (so the compared
-     corner always sits at the pivot vertex). Admit `r` **only if
-     `r_value` equals `pivot_value`** under the layer's tolerant
-     equals test (§6.1).
+- If some loop on the edge starts at `pivot.vert`, test every loop `r` on the
+  edge:
+  - An `r` that starts there joins when its value equals the pivot's, whether
+    the edge is marked or not.
+  - An `r` that starts at the other end joins when the edge is marked and the
+    value of `r.next`, which is at `pivot.vert`, equals the pivot's.
+- If no loop on the edge starts there, and the edge is marked and has exactly
+  one loop, that loop joins without a comparison.
+- Otherwise nothing on the edge joins.
 
-Loops that pass both gates are pushed onto the frontier and join the
-island; the flood continues until the frontier drains.
+```rust
+fn expand(mesh: &Mesh, l: Loop, marked: &EdgeMask, layer: Layer, join: &mut impl FnMut(Loop)) {
+    if !marked.contains(mesh.loop_edge(l)) {
+        return;
+    }
+    for pivot in [l, mesh.next(l)] {
+        let vertex = mesh.loop_vert(pivot);
+        let starts_here = |r: Loop| mesh.loop_vert(r) == vertex;
+        for edge in mesh.edges_of_vert(vertex) {
+            let loops = mesh.loops_of_edge(edge);
+            let is_marked = marked.contains(edge);
+            if loops.iter().any(|&r| starts_here(r)) {
+                for &r in &loops {
+                    let corner = if starts_here(r) { r } else { mesh.next(r) };
+                    let may_join = starts_here(r) || is_marked;
+                    if may_join && layer.equal(mesh.value(corner, layer), mesh.value(pivot, layer)) {
+                        join(r); // ignored if already visited
+                    }
+                }
+            } else if is_marked && loops.len() == 1 {
+                join(loops[0]); // the boundary loop runs into `vertex`: no comparison
+            }
+        }
+    }
+}
+```
+
+**Order of the loops.** This order shows in the result only when a UV is NaN
+(§6.3). The seed is gathered first. After that, the loop that joined last is
+the next to leave the frontier, and a loop is gathered when it leaves. Loops
+join at `l` before `l.next`. At each pivot, take the edges in the order of the
+vertex's loop fan ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
+§6.5), and the loops on an edge in radial order from the corner that the fan
+reaches first. A boundary loop that joins without a comparison comes straight
+after the edge on which its face has its corner at the vertex. Two of them
+after one edge come in the radial order of those corners. `expand` above shows
+which loops join, not this order: it meets a boundary loop at the loop's own
+edge.
+
+**Equal values.** The measure and the limit depend on the layer's type:
+
+| Type | Equal when |
+|---|---|
+| UV (Float2) | the squared distance `du² + dv²` is below `1e-5`, so a distance below about 0.00316 |
+| Float colour | the sum of the squared differences of all four channels is below `1e-3`, so a distance below about 0.0316 |
+| Byte colour | all four channels are identical; alpha counts like the others |
+
+Both limits are single-precision constants, and a value exactly at the limit is
+not equal. The differences, squares and sum are computed in `f32` too. A value
+with a NaN component equals nothing. Its loop can still be in an island with
+others: as the seed, whose `next` is a pivot too; because the corner at the
+other end of its marked edge matched; or through the one-loop rule, which
+compares nothing. The limits apply to the whole value, not to each component:
+two UVs that differ by 0.0023 in both `u` and `v` are not equal (squared
+distance `1.058e-5`), though either difference alone would be within the limit.
+Each comparison is with the current pivot, not with the seed, so the values in
+an island can drift further apart than the limit.
+
+**What this gives.** In the diagram, `e = {v0, v1}` is marked and letters
+stand for the values at the corners. `•` marks the edge `e`. Faces `f_a` and
+`f_b` both have `v0` and `v1`; `f_c` has only `v1`.
 
 ```
-   marked input edge e = {v0, v1}, • marks input edges.
-   Loops drawn as corners; layer values shown as letters.
-
-        f_a                         f_b              f_c
-     c0 ---- c1                  c1'---- c0'        d0 ---- d1
-      \      |                    |      /           |      |
-       \    [a] • e • [a]        [a] • e • [a]      [b]     |
-        \    |                    |      /           |      |
-         (v0)·····················(v1)··············(d1)
-
-   Seed: a loop whose edge is e.  Pivots: the two loops at v0 and v1.
-   Around v0 and v1, every loop whose corner value equals the pivot's
-   [a] joins the island; the corner at f_c carrying a different value [b]
-   does NOT join, even though it touches the same vertex (v1).
+             d0 ------- d1
+               \  f_c  /
+                \ [b] /
+     a1 -------- (v1) -------- b1
+      |       [a] • [a]        |
+      |  f_a      e      f_b   |
+      |       [c] • [c]        |
+     a0 -------- (v0) -------- b0
 ```
+
+Seed at the loop of `f_a` on `e`. Its two pivots are the corners of `f_a` at
+`v0` and `v1`, so both are in the island although `[a]` and `[c]` differ:
+values are compared only at one vertex at a time. The corners of `f_b` match
+at each end and join. The corner of `f_c` at `v1` has the value `[b]` and
+stays out.
+
+- When the two faces run the marked edge in opposite directions, their sides
+  are separate islands only if their values differ at both ends. If they
+  agree at one end, the flood enters the other face there and goes along the
+  marked edge inside it to the other end, so all four corners are one island.
+- A marked boundary edge can join two sides that differ at both ends. Take
+  two quads whose UVs differ on both ends of the marked common edge, and
+  mark as well the boundary edge of the second quad whose loop runs into
+  that common edge. If the first quad comes first in storage order, its flood
+  reaches that loop through the one-loop rule, without a comparison, and from it
+  the whole second side. If the marked boundary edge is the one whose loop
+  leaves the common edge instead, the sides stay apart.
+- Two faces that run a marked edge in the same direction are not symmetric.
+  Both loops on the edge start at the same vertex. At the other vertex no
+  loop on the edge starts and there are two of them, so neither joins from
+  there. If the values agree at the start vertex, the sides join. If they
+  agree only at the other vertex, the second face's corner there joins as a
+  loop that goes no further, and its loop on the marked edge seeds an island
+  of its own.
 
 **Parallels and differences vs the §5 vertex-shell flood:**
 
@@ -464,26 +534,22 @@ island; the flood continues until the frontier drains.
 |---|---|---|
 | Walks | edges (yields edges, collects verts) | loops (yields loops) |
 | Conducts across | marked input edges only | marked input edges only |
-| Extra gate | none (pure connectivity) | **value-equality** at the connecting corner |
-| Stops when | no more marked edges reachable | frontier drained: no unvisited equal-valued loop reachable across a marked edge |
+| Extra gate | none (pure connectivity) | value-equality at the connecting corner, except for a marked boundary loop that runs into the vertex |
+| Stops when | no more marked edges reachable | no unvisited loop can join by the steps above |
 | Unit produced | one survivor + centroid per component | one snapped value per island |
 
 The decisive difference is the **value-equality gate**. The §5 flood is
 pure connectivity: a component is everything wired together through
-marked edges. The §6.2 island additionally requires that adjoining
-corners *already share* the layer's value — so a single collapsing
-vertex shell can host *several* islands within one layer (one per
-distinct pre-existing UV value at that corner), each snapped
-independently. This is why the blend is described as "per island" and
-not "per component": a UV seam crossing a collapsed edge keeps its two
-sides as two islands and blends them separately, preserving the seam.
+marked edges. The §6.2 flood also compares values at each vertex, except
+for the boundary loop above, so one component can hold several islands in a
+layer, each snapped on its own.
 
 > **Primitive loopmesh will need.** A loop-island flood helper
 > parameterised by (a) the marked-edge mask, (b) the layer offset, and
 > (c) the layer's equals predicate, yielding the loops of one island
 > from a seed loop, with a global visited-set so each loop is emitted
-> once. Structurally it mirrors the §5 walk but emits loops and applies
-> the value-equality gate at each around-the-vertex step.
+> once. Structurally it mirrors the §5 walk but emits loops and compares
+> values at each around-the-vertex step.
 
 ### 6.3 What the island snaps to — the component-wise min/max midpoint
 
@@ -495,9 +561,12 @@ value range**:
    for each scalar component k of the layer's value:
        lo[k] = min over all island loops of loop.value[k]
        hi[k] = max over all island loops of loop.value[k]
-       mid[k] = (lo[k] + hi[k]) / 2
+       mid[k] = half(lo[k]) + half(hi[k])
    then set every island loop's value to mid.
 ```
+
+For a float, `half(x)` is `x * 0.5` and `mid` is the ordinary midpoint. For a
+byte it is `x * 0.5` with the fraction dropped, as below.
 
 The min and max are taken **independently per scalar component**, not by
 any vector norm and not by picking a single "most central" loop. The
@@ -510,36 +579,69 @@ result is the **centre of the value's axis-aligned bounding box**:
   values.
 - A **Color** value `(r, g, b, a)` snaps to the component-wise
   bounding-box centre over all four channels independently.
-- A **byte colour** snaps the same way per channel; the running min/max
-  is over the integer channel values and the midpoint
-  `(lo + hi) / 2` is computed in the channel's arithmetic (the engine
-  accumulates in a wider type and writes back the rounded channel byte —
-  match the same rounding to stay bit-exact, but the
-  [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md) canonical comparison's
-  epsilon absorbs a ±1 channel difference if a parity implementation
-  rounds differently).
+- A byte colour snaps per channel, and becomes a byte again at each half:
+  `mid = trunc(lo * 0.5) + trunc(hi * 0.5)`. The sum never exceeds 254, so
+  it does not wrap.
+
+| `lo`, `hi` | Halves | `mid` | Exact midpoint |
+|---|---|---|---|
+| 5, 7 | 2 + 3 | 5 | 6 |
+| 10, 13 | 5 + 6 | 11 | 11.5 |
+| 201, 251 | 100 + 125 | 225 | 226 |
+| 0, 255 | 0 + 127 | 127 | 127.5 |
+| 5, 5 | 2 + 2 | 4 | 5 |
+
+Two odd extremes land one below the exact midpoint, and one odd extreme
+drops the half. An odd channel therefore goes down by one even when every
+loop of the island already has the same value, or when the island has only
+one loop; an even one keeps its value. A test must compare bytes exactly.
+
+A float-colour component with no value above the start of the running max
+(§6.1) does not land on its midpoint. If all are negative, `mid` is
+`lo * 0.5`: values of −1 and −3 give −1.5, and a second pass gives −0.75. If
+all are 0, it is about `5.9e-39`.
+
+A NaN is handled per component, and differently in the two float types. In a UV
+pool a NaN replaces the running min and max, and the next value replaces the
+NaN, so only the values gathered after the last NaN count; if a NaN is gathered
+last, `mid` is NaN. In a float-colour pool a NaN is passed over wherever it
+comes, and a component that is NaN in every loop gets half the largest `f32`,
+about `1.7e38`.
+
+| Values in gathering order | UV `mid` | Float-colour `mid` |
+|---|---|---|
+| NaN, 2, 4, 8, 16 | 9 | 9 |
+| 1, 2, NaN, 8, 16 | 12 | 8.5 |
+| 1, 2, 4, 8, NaN | NaN | 4.5 |
+| all NaN | NaN | about `1.7e38` |
+
+The gathering order is in §6.2 for an island, and in
+[`AVERAGE_VERT_FACEDATA.md`](AVERAGE_VERT_FACEDATA.md) §6.1 for its pool.
 
 Why min/max-midpoint and not a mean: the midpoint depends only on the
 two extreme values per component, so it is **insensitive to how many
-loops carry interior values** and to the order they were visited. A mean
+loops carry interior values** and, unless a UV is NaN, to the order they were
+visited. A mean
 would shift toward whichever value is duplicated more. Matching the
 midpoint exactly is required for parity; substituting a mean diverges
 the moment an island has three or more loops with non-symmetric values.
 
 > **Primitive loopmesh will need.** For each has-math per-loop type, a
 > `(init_minmax, fold_minmax, midpoint)` triple operating component-wise:
-> seed `lo`/`hi` to the type's sentinels, fold every island value into
-> them, then write `mid = (lo + hi) * 0.5` per component. This is the
+> seed `lo`/`hi` to the type's start values (§6.1), fold every island
+> value into them, then write `half(lo) + half(hi)` per component. This is the
 > same shape as the "average-vert-facedata" min/max-midpoint used
 > elsewhere; collapse-uvs differs only in *which loops* it gathers
 > (§6.2's island) before snapping.
 
 ### 6.4 Worked numeric example
 
-A three-loop island in one Float2 UV layer, with three distinct corner
-UVs gathered into the same island (all three corners already shared a
-value through the equality gate transitively — e.g. via a chain of
-marked edges each whose adjoining corners matched):
+A lone triangle with all three edges marked, and a different UV at each corner.
+They are one island: a loop on a marked edge brings in its `next`, if no
+earlier flood has it, because that loop is itself a pivot and equals itself
+(unless it has a NaN, §6.2). Equality is asked only of corners at the same
+vertex, so the UVs at different vertices of an island can be any distance
+apart.
 
 ```
    island loops and their UVs:
@@ -566,7 +668,7 @@ Note the result `(0.20, 0.50)`:
   the u-midpoint comes from `l0` (min) and `l1` (max), the v-midpoint
   from `l1` (min) and `l2` (max) — each axis independent.
 
-A two-loop island degenerates to the mean of the two values (the
+For floats, a two-loop island gives the mean of the two values (the
 midpoint of a two-point range is its mean), which is why the simplest
 shared-edge collapse (§9's `two_quads_shared_edge` UV pin) cannot
 distinguish midpoint from mean — the contrast only appears at three or
@@ -667,7 +769,7 @@ A whole-of-operator outline. Phases follow §3–§6.
 fn collapse(mesh: &mut Mesh, params: CollapseParams) {
     // §6 — optional per-loop customdata blend, BEFORE the topology merge.
     if params.uvs {
-        collapse_uvs(mesh, &params.edges); // per interpolating layer, island midpoint
+        collapse_uvs(mesh, &params.edges); // per has-math layer (§6.1), island by island
     }
 
     // Phase 2 (§3) — mark the input edges so the flood recognises them.
@@ -810,8 +912,8 @@ Strong A/B cases to cover (building on
   UV per corner via `with_loop_uv`, collapsing the shared edge with
   `uvs = true`, captured with the loop-UV layer. The contrast scaffold
   runs the *same* fixture and input with `uvs = false`: the topology is
-  identical but the surviving loops' UVs differ (blended-to-centroid vs
-  copied-through). The pair is what makes the `uvs` row meaningful — a
+  identical but the surviving loops' UVs differ (snapped to the island
+  midpoint vs copied-through). The pair is what makes the `uvs` row meaningful — a
   regression that ignores the flag passes the topology assertion either
   way, so only the captured-layer comparison distinguishes them.
 

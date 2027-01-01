@@ -25,17 +25,17 @@ scope**:
 | | [`collapse_uvs`](COLLAPSE_UVS.md) | average-vert-facedata (this op) |
 |---|---|---|
 | Input slot | `edges` | `verts` |
-| Which corners are gathered | island flood across **marked edges**, gated by value-equality (a *seam* stays two islands) | **all loops of each selected vert** — the vert's disk/radial fan, no gate (§3) |
-| How many groups per layer | **one island per distinct pre-existing value**, per conducting run | **one** group — all gathered corners pooled together (§4) |
+| Which corners are gathered | island flood across **marked edges**, with values compared at each vertex ([`COLLAPSE.md`](COLLAPSE.md) §6.2) | **all loops of each selected vert** — the vert's disk/radial fan, no gate (§3) |
+| How many groups per layer | **one per island** of [`COLLAPSE.md`](COLLAPSE.md) §6.2 | **one** group — all gathered corners pooled together (§4) |
 | Snap applied | component-wise bbox midpoint, **per island** | component-wise bbox midpoint, over the **whole pool** (§4) |
-| Preserves a UV seam | **yes** (value-equality gate) | **no** — a seam at a selected vert is flattened to one value (§4.2) |
+| Preserves a UV seam | **only where the flood keeps the sides apart** ([`COLLAPSE_UVS.md`](COLLAPSE_UVS.md) §1.1) | **no** — a seam at a selected vert is flattened to one value (§4.2) |
 | Layers acted on | every has-math loop layer | every has-math loop layer |
 | Topology after | unchanged | unchanged |
 
 So where collapse-uvs *tightens each already-coherent island down to a point but
 keeps distinct islands distinct*, average-vert-facedata *pools every corner at a
 selected vert into one bounding box and lands them all on its single midpoint* —
-there is **no** value-equality gate, so it does not preserve seams. The two
+there is **no** value-equality gate, so it never preserves a seam. The two
 operators share the snap formula and the all-has-math-layers iteration; they
 differ in *what gets pooled into one snap*.
 
@@ -102,6 +102,12 @@ the **midpoint** `(0.20, 0.50)`. The distinction is observable and is the single
 clearest pin between a correct implementation and a "real mean" regression — see
 [`COLLAPSE.md`](COLLAPSE.md) §6.4 for the same worked contrast.
 
+On a byte-colour layer each extreme is halved and cut to a whole byte before
+the two are added, so a channel with the extremes 5 and 7 lands on 2 + 3 = 5.
+A float-colour component that is negative in the whole pool lands on half its
+minimum, and one that is 0 in the whole pool lands on about `5.9e-39`.
+[`COLLAPSE.md`](COLLAPSE.md) §6.3 has these rules.
+
 The corner **vertices**, **edges**, and **loop cycles** are all unchanged. Each
 loop still sits at the same vertex, bounded by the same edges, in the same place
 in the same loop cycle. Only the has-math loop layers' *payloads* on gathered
@@ -134,8 +140,8 @@ Unlike the collapse-uvs flood, **there is no gate**:
   the **same** pool and end up on the **same** snapped value (§4.2).
 
 This gateless gather is what makes the operator "flatten" rather than "tighten":
-collapse-uvs keeps a seam's two sides as two islands; average-vert-facedata
-merges them.
+collapse-uvs keeps a seam's two sides as two islands when they differ at both
+ends of the marked edge; average-vert-facedata merges them.
 
 ---
 
@@ -193,9 +199,10 @@ pool (§4), a UV (or colour) **seam** that meets at a selected vert — two corn
 at that vert carrying different values — is **flattened**: both corners are
 pooled and both land on the same midpoint. This is the opposite of
 [`collapse_uvs`](COLLAPSE_UVS.md), whose value-equality gate keeps the two sides
-of a seam as two islands and snaps each separately. The contrast is the cleanest
+of a seam as two islands when they differ at both ends of the marked edge, and
+snaps each separately. The contrast is the cleanest
 behavioural distinction between the two operators: feed both the same
-seam-bearing fixture and average-vert-facedata welds the seam value while
+fixture with such a seam and average-vert-facedata welds the seam value while
 collapse-uvs preserves it.
 
 ---
@@ -210,7 +217,8 @@ predicate of [`COLLAPSE.md`](COLLAPSE.md) §6.1:
   the active one: a mesh with two UV layers has *both* flattened, each with its
   own independent pool.
 - **Color** (float RGBA) and **byte colour** (8-bit RGBA) layers — participate.
-  The snap is the same component-wise midpoint over the four channels.
+  The snap is the same component-wise midpoint over the four channels, with
+  byte arithmetic for byte colour (§2).
 - **Float (scalar)**, **Float3**, legacy non-math UV maps, ints/bools/strings —
   **skipped** entirely (they interpolate, or not, but carry no equals/min-max —
   see §6.1 there). Left byte-for-byte untouched.
@@ -265,7 +273,7 @@ fn average_vert_facedata(mesh: &mut Mesh, params: AverageVertFacedataParams) {
         }
 
         // -- 6.2 snap: the single component-wise bbox midpoint.
-        let midpoint = range.midpoint(); // (min + max) / 2 per component
+        let midpoint = range.midpoint(); // half(min) + half(max), COLLAPSE.md §6.3
 
         // -- 6.3 write-back: that one value to every gathered corner (§4).
         for &vert in &params.verts {
@@ -286,10 +294,17 @@ resetting between verts (§4 / §4.1). If no corner is gathered for the layer (t
 input named only loop-less verts — §7), the accumulator stays empty and the
 layer is skipped with nothing written.
 
+Gather the verts in the order of `verts`, and the corners of each in the order of
+its loop fan ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5).
+The order matters only when a UV is NaN: the values gathered after the last NaN
+are the only ones that count ([`COLLAPSE.md`](COLLAPSE.md) §6.3). With a NaN at
+each corner of one vert and 3 at each corner of another, the result is 3 if the
+NaN vert comes first in `verts`, and NaN if it comes last.
+
 ### 6.2 Snap — the single component-wise bbox midpoint
 
 Reduce the finished accumulator to one value per layer: the component-wise
-midpoint `(min + max) / 2` of its range. This is the **identical** snap
+midpoint of its range, in the layer's own arithmetic (§2). This is the **identical** snap
 [`COLLAPSE.md`](COLLAPSE.md) §6.3 specifies (§2) — it depends only on the
 smallest and largest value seen per component and is independent of how many
 corners carried intermediate values.
@@ -313,13 +328,15 @@ change**. Some load-bearing properties:
   layer (§4). This is *not* one snap per vertex (§4.1).
 - **Order-independence of the result.** The midpoint depends only on the
   per-component min and max over the pool, so the value every corner lands on is
-  independent of the order verts and loops were visited.
-- **Idempotence.** Running the operator twice with the same input verts is the
-  same as running it once: after the first pass every gathered corner already
-  carries the one midpoint value, so the second pass's pool is a single point and
-  its midpoint is that point. The operator is idempotent (it is **not**, in
-  general, its own inverse — it is lossy: the original spread cannot be
-  recovered).
+  independent of the order verts and loops were visited, unless a UV in the pool
+  is NaN (§6.1).
+- **A second run changes some layers again.** All the corners of the pool then
+  share one value, which is snapped once more. A UV keeps it, and so does a
+  positive float-colour component. A byte channel that is odd goes
+  down by one: a first result of `(5, 11, 225, 127)` becomes
+  `(4, 10, 224, 126)`, and a third run changes nothing more. A negative
+  float-colour component is halved on every run, and a 0 stays within about
+  `1.2e-38` of 0.
 
 ---
 
@@ -338,18 +355,17 @@ change**. Some load-bearing properties:
   vert on only wire edges) contributes **no** corners to the pool and is a no-op
   for that vert. If *every* selected vert is loop-less the layer's pool is empty
   and nothing is written (§6.1).
-- **Single-corner pool.** If the gather yields exactly one corner (one selected
-  vert with one incident face, all other verts loop-less), that corner's value is
-  its own min and max, so it snaps to itself — a no-op on that corner. No arity
-  special-casing.
+- **Single-corner pool.** If the gather yields exactly one corner, its value is
+  its own min and max. A UV keeps its value. A byte colour still goes through
+  both halves, so each odd channel goes down by one: `(5, 10, 201, 255)`
+  becomes `(4, 10, 200, 254)`. A negative float-colour component is halved.
 - **No has-math loop layer.** Whole-operator no-op via the early-out (§5.2) — no
   error, no layer created.
 - **Non-participating loop layers (scalar Float, Float3, legacy UV).** Left
   untouched — only has-math layers are snapped (§5).
 - **Empty input.** No verts named — no corners gathered — a no-op.
-- **Double application.** Idempotent: the second run finds every gathered corner
-  already on the one midpoint and snaps it to itself (§6). Not its own inverse —
-  the snap is lossy.
+- **Double application.** UVs keep the value of the first run. Odd bytes and
+  negative float-colour components change again (§6).
 
 ### 7.1 Topology-invariance and the no-op-under-topology framing
 
@@ -400,8 +416,8 @@ the captured specs. The same coverage rule the collapse-uvs and rotate-uvs rows
 follow applies here.
 
 **Fixtures must seed a genuine value spread in the pool.** If the gathered
-corners already share one value, their bounding box is a point and the snap is a
-no-op — a correct flatten and a do-nothing implementation are indistinguishable
+corners already share one value, their bounding box is a point and the snap of a
+UV is a no-op — a correct flatten and a do-nothing implementation are indistinguishable
 on that pool (a false pass). Every value-pinning scaffold seeds **a spread of
 distinct corner values** so the midpoint genuinely differs from each corner's
 original value.
@@ -460,9 +476,9 @@ Building on `bmesh-compat-tests/src/fixtures.rs`, decorating each with
 - **Isolated / wire vert — no-op (documented).** Selecting a loose vertex (or a
   vert on only wire edges) gathers no corners and is a no-op (§7).
 
-- **Idempotence (documented).** Running the operator twice with the same input
-  verts yields the same result as once (§6). A UV-capturing comparison of the
-  once-flattened against the twice-flattened mesh confirms it.
+- **Two runs.** On a UV layer, a second run with the same verts changes nothing.
+  On a byte-colour layer whose first result has an odd channel, it lowers that
+  channel by one (§6). Compare after each run.
 
 ---
 
@@ -473,16 +489,14 @@ Building on `bmesh-compat-tests/src/fixtures.rs`, decorating each with
   §6.3) and the **all-has-math-layers** iteration (§5), but gathers corners by an
   **edge-driven, value-equality-gated island flood** rather than a vert's
   gateless loop fan, and snaps **per island** rather than over **one global
-  pool**. Collapse-uvs *preserves* seams; average-vert-facedata *flattens* them
+  pool**. Collapse-uvs *preserves* a seam whose sides differ at both ends of the
+  marked edge; average-vert-facedata *flattens* every seam
   (§4.2). The table in the introduction draws the full contrast.
 
-- **`pointmerge_facedata`** is the sibling that runs this *exact* gather-and-snap
-  as a sub-step of a vertex merge — it flattens the corner customdata around the
-  about-to-be-merged verts (so the merged corner inherits the pooled midpoint)
-  and then welds. Average-vert-facedata is "that sub-step, standalone, with the
-  weld removed", in the same way collapse-uvs is the standalone form of the
-  `collapse` `uvs = true` blend. (`pointmerge_facedata` is not yet documented;
-  this is the forward reference.)
+- **[`pointmerge_facedata`](POINTMERGE_FACEDATA.md)** averages the corners of one
+  snap vertex to their arithmetic mean, not their midpoint, and copies that
+  corner's whole data block onto the corners of a separate vert set. Like this
+  operator it changes no topology. Its §0 has the full contrast.
 
 - **[`reverse_uvs`](REVERSE_UVS.md) / [`rotate_uvs`](ROTATE_UVS.md)** are the
   *permuting* loop-CD operators to contrast against (§1): they take a **`faces`**

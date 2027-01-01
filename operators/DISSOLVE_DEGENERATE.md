@@ -290,7 +290,9 @@ operator handles:
   position centroid — the position merge uses the edge-endpoint-weighted
   centroid of [`COLLAPSE.md`](COLLAPSE.md) §4.1, whereas the customdata
   blend uses the bounding-box midpoint of the island's per-loop values,
-  which is not a weighted mean.
+  which is not a weighted mean. Byte-colour layers are blended too, and
+  lose the fraction of each half ([`COLLAPSE.md`](COLLAPSE.md) §6.3). Two
+  UVs or float colours within the limits of §6.2 there count as equal.
 
 The dissolve-degenerate operator always passes `uvs=true` — the
 customdata cleanup is part of the intended semantics, not a separate
@@ -486,7 +488,10 @@ edge set.
 
 The §7 batch is structurally identical to §5.3 — same BMOP, same
 `uvs=true` slot. The only difference is the input set (the §6-flagged
-edges, which are a different set than §5's). The two batches could in
+edges, which are a different set than §5's). A corner that the first
+batch blended and that the second reaches is blended again, so an odd
+byte-colour channel can go down by one even where the corners agree
+([`COLLAPSE.md`](COLLAPSE.md) §6.3). The two batches could in
 principle have been merged into one §5-only pass if §6's surgeries
 could be made to flag edges that §5 had already flagged — but that
 would require §6 to run *before* §5, which would defeat the "give §6
