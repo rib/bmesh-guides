@@ -94,9 +94,9 @@ The cut faces are wound so each shares its top chain edges with the arriving
 strip faces (radial count 2, the manifold join of §5.1 / §7.6.3), and the bottom
 face is wound opposite the cut faces along each shared corner-ring edge, exactly
 the share-don't-duplicate discipline used for the single-segment patch (§7.6.3).
-No edge is minted twice; the cut faces adopt the profile-chain edges already
-built by the strips, and the bottom face adopts the corner-ring edges built by
-the cut faces.
+No edge is minted twice. The cut faces are built before the strips (§6.3.1) and create the
+profile-chain edges, which the strips then use. The bottom face uses the corner-ring edges
+built by the cut faces.
 
 ## 8.3.3 Placing the corner verts (the "down" push)
 

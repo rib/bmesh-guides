@@ -23,77 +23,70 @@ fn bevel_vertex_one_segment(mesh: &mut Mesh, v: VertRef, offset: f32) {
     for &e in &edges {
         let far = other_endpoint(mesh, e, v);
         let pos = ring_vert_position(pos_of(mesh, v), pos_of(mesh, far), offset);
-        ring.push(new_vertex(mesh, pos)); // CREATE_VERT.md §3 — no example copy
+        ring.push(new_vertex_from(mesh, pos, v)); // copies v's attributes (§5.2.1 step 1)
     }
 
-    // 3. Re-stitch every incident face: replace its `v` corner with the two
-    //    ring verts of that face's two bounding edges. This *creates* each
-    //    chamfer edge (r_i, r_(i+1)) as it cuts the corner (§6.1). Only the
-    //    FACED steps of the disk get an edge here; the gap steps of an open
-    //    fan (and every step of a face-less wire star) get none.
-    for f_i in incident_faces_in_order(mesh, v) {
-        restitch_face_corner(mesh, f_i, v, &edges, &ring); // §6.1
-    }
-
-    // 4. Close the corner with a cap face over the WHOLE ring. This is NOT
+    // 3. Close the corner with a cap face over the WHOLE ring. This is NOT
     //    gated on the fan being closed: a boundary corner and even a face-less
     //    wire star are capped just the same (§6.2). The only gate is n >= 3 —
     //    an n-gon over two corners is not a face (§2.3).
     //
-    //    The cap REUSES the chamfer edges built in step 3 — it does not mint
-    //    fresh ones. For each consecutive ring pair, adopt the existing edge if
-    //    present, else create it; the ones it has to create are exactly the
-    //    gap steps (§2.3's table).
+    //    The cap creates every ring edge, (r_(n-1), r_0) first. The faces
+    //    re-stitched in step 4 use these edges and create no second one.
     if n >= 3 {
-        let mut cap_edges = Vec::with_capacity(ring.len());
-        for i in 0..ring.len() {
-            let a = ring[i];
-            let b = ring[(i + 1) % ring.len()];
-            // edge_exists -> the chamfer edge step 3 already built; otherwise
-            // mint it. Never allocate a second edge between a and b (§6.1).
-            let e = edge_exists(mesh, a, b).unwrap_or_else(|| edge_create(mesh, a, b));
-            cap_edges.push(e);
+        let mut cap_edges = Vec::with_capacity(n);
+        cap_edges.push(edge_create(mesh, ring[n - 1], ring[0]));
+        for i in 0..n - 1 {
+            cap_edges.push(edge_create(mesh, ring[i], ring[i + 1]));
         }
+        cap_edges.rotate_left(1); // cap_edges[i] is (r_i, r_(i+1))
         // The ring's own order IS the cap's loop order: the cap walks
         // r_0 -> r_1 -> ... -> r_(n-1), WITH the disk order (§5.1). Do not
         // reverse it "to face the other way" — that is the inward-cap bug.
         make_cap_face_over_edges(mesh, &ring, &cap_edges);
-    } else {
-        // n == 2: no cap, but the single ring edge is still minted — and note it
-        // is minted HERE, by the operator itself, not only as a by-product of a
-        // re-stitch. A face-less two-wire corner has no face to build it and
-        // still ends up with it (§6.2.1).
-        edge_exists(mesh, ring[0], ring[1])
-            .unwrap_or_else(|| edge_create(mesh, ring[0], ring[1]));
+    } else if incident_faces_in_order(mesh, v).is_empty() {
+        // n == 2 and no face: no cap, and no re-stitch that would create the
+        // ring edge, so it is created here (§6.2.1).
+        edge_create(mesh, ring[0], ring[1]);
     }
 
-    // 4b. PHASE D — re-point every spoke the re-stitch did not re-point.
+    // 4. Re-stitch every incident face: replace its `v` corner with the two
+    //    ring verts of that face's two bounding edges (§6.1). Its side
+    //    (r_i, r_(i+1)) is a ring edge the cap has already created. With n == 2
+    //    there is no cap, and the face creates it.
     //
-    //    A faced spoke is re-pointed onto its ring vert as a side effect of
-    //    rebuilding the face(s) that use it (step 3). A WIRE spoke has no face,
-    //    so nothing above has touched it: it is still incident to `v`. Re-point it
-    //    here, onto its own ring vert (§8.3.0.4; in vertex mode the answer is
-    //    trivial — a wire's own ring vert lies on the wire).
+    //    With several beveled vertices, every cap in the mesh is built before
+    //    the first face is re-stitched, and the original faces are all killed
+    //    after the last one (§6.3.1).
+    for f_i in incident_faces_in_order(mesh, v) {
+        restitch_face_corner(mesh, f_i, v, &edges, &ring); // §6.1
+    }
+
+    // 4b. PHASE D — re-attach the wires.
     //
-    //    THIS MUST RUN BEFORE STEP 5. Skip it and step 5's free destroys every
-    //    wire hanging off the corner, along with its far tip (§5.1.1's box). In
-    //    the real operator phase D is GLOBAL — run once, after every beveled
-    //    corner has its ring, because a wire may need a ring at BOTH ends — so a
-    //    faithful implementation hoists steps 4b and 5 out of this per-vertex
-    //    routine and runs them as two passes over all beveled verts.
+    //    Rebuilding a face creates the edges that replace its original ones
+    //    (step 4). A WIRE spoke has no face, so nothing has replaced it yet.
+    //    Create an edge from its own ring vert to its far end that copies the
+    //    attributes of the wire (§8.3.0.4; in vertex mode the ring vert is the
+    //    one that lies on the wire).
+    //
+    //    THIS MUST RUN BEFORE STEP 5, which kills every edge still on `v`,
+    //    the original wires among them. A wire may need a ring at BOTH ends,
+    //    so with several beveled vertices steps 4b and 5 are passes over all
+    //    of them (§6.3.1).
     for &e in &edges {
         if is_wire(mesh, e) {
-            repoint_endpoint(mesh, e, /* from */ v, /* to */ ring_vert_of(&edges, &ring, e));
+            let far = other_endpoint(mesh, e, v);
+            edge_create_from(mesh, ring_vert_of(&edges, &ring, e), far, /* attrs */ e);
         }
     }
 
-    // 5. Remove the now-orphaned original vertex. After the re-stitch and phase D,
-    //    v has no incident loops and no incident edges, so this is the
-    //    free-of-loose-vertex primitive (see below), NOT JEKV/JVKE. Assert the
-    //    disk is empty first: an empty disk reached by DROPPING a spoke is a bug,
-    //    not a success (§5.1.1).
-    debug_assert!(disk_is_empty(mesh, v));
-    free_loose_vertex(mesh, v);
+    // 5. Kill the edges still on `v`, then `v` (§5.1.1). They are its original
+    //    edges. The original faces are gone by now (§6.3.1), so none has a face.
+    for e in disk_edges_from_anchor(mesh, v) {
+        edge_kill(mesh, e);
+    }
+    vertex_free(mesh, v);
 }
 ```
 
@@ -169,62 +162,29 @@ convention, and it is not an A/B-observable claim — the lone cap face is the s
 face either way, up to winding.
 
 The other way to break the manifold here is to **mint the ring edges twice**.
-Each chamfer edge `(r_i, r_(i+1))` is created once — during the re-stitch of the
-incident face `f_i` (§6.1), which is what gives `f_i` its new chamfer side — and
-the cap then **shares** that very edge rather than building its own. A literal
-"construct the cap from a fresh ring of edges" step would allocate a second,
-coincident edge between each consecutive ring-vert pair, splitting what should be
-one radial cycle of length 2 (face `f_i` plus cap) into two boundary edges of
-radial count 1 each — a non-manifold seam exactly where §6.1 promised a manifold
-join. The surgery therefore builds the cap over the **existing** chamfer edges:
-for each consecutive ring pair, look the edge up (`edge_exists`) and adopt it,
-falling back to creating one only when it is genuinely absent. Because the
-re-stitch in step 3 builds a chamfer edge for every **faced** step of the disk
-before the cap is closed, the lookup succeeds for every faced step — on a closed
-fan, that is all of them — and the create-fallback fires exactly on the **gap**
-steps (§2.3's table): one gap edge for a simple open fan (§6.2), one per gap for
-a multi-gap corner, and all `n` of them for a face-less wire star (§6.2.1). The
-adopt-or-create shape is therefore not an "interior fast path with a boundary
-patch-up": it is the whole rule, and writing it that way is what makes the three
-corner classes collapse into one code path.
+Each ring edge `(r_i, r_(i+1))` is created once, and the cap and the re-stitched face `f_i`
+(§6.1) **share** it. The cap is built first, so it creates all `n` ring edges, the closing
+edge `(r_(n-1), r_0)` before the others. Every face re-stitched later looks its edges up by
+their two vertices and finds the ring edge there. Creating a second edge between the same two
+vertices would leave two boundary edges where one edge with two faces belongs.
 
-## 5.1.1 Removing the original vertex — a loose-vertex free
+This is the same for every corner with a cap. What differs is only which ring edges get a
+second face: every one on a closed fan, all but the gap steps on an open one (§6.2), and none on
+a face-less wire star (§6.2.1). At valence 2 there is no cap, and the re-stitched face creates
+the one ring edge.
 
-Once every incident face has been re-stitched onto ring verts (§6.1) and the cap
-(if any) is built, the original vertex `v` is **loose**: no loop references it and
-no edge remains incident to it (each original incident edge was re-pointed to its
-ring vert in §6). Removing it is therefore *not* an Euler join — it is neither
-JEKV (which requires `v` to have degree exactly two) nor JVKE / edge collapse
-(which removes a vertex *together with* one of its still-incident edges). What is
-needed is a bare **free-of-loose-vertex** primitive: drop a vertex that already
-has an empty disk cycle, with no edge or face surgery to perform.
+## 5.1.1 Removing the original vertex
 
-The radial-edge guide's Euler-operator set
-([`../RADIAL_EDGE_STRUCTURE.md`](../../RADIAL_EDGE_STRUCTURE.md) §8) does **not**
-currently document such a primitive explicitly — its operators all either require
-incident structure (JEKV, JVKE) or create it (SEMV, SFME). The "Dissolve a
-vertex" composition there (§9) does assume an isolated vertex can simply be
-deleted ("*Isolated / wire-only — delete the vertex*"), and the validation
-section (§11) treats whether loose verts are permitted as an explicit degeneracy
-policy, so the *capability* is implied; but the standalone free-of-loose-vertex
-kernel call is an undocumented primitive that bevel (and vertex dissolve) both
-rely on. An implementor should treat "free a vertex whose disk is empty" as the
-primitive invoked at this step.
+When `v` is removed, no loop uses it. Its original edges are still on it, without faces, and are
+killed first (§6.3.1). No Euler join (JEKV, JVKE) is involved, and no edge or face of the result
+changes.
 
-> **The disk must actually be empty first.** The step above is a *free*, not a
-> dissolve: it presumes every incident edge has already been re-pointed away from
-> `v`. In edge mode, the one spoke class the re-stitch of §6 never re-points — because
-> it has no face to re-stitch through — is a **wire** spoke (§7.2.1). If nothing
-> else re-points it, this free destroys the wire edge and its far tip along with `v`.
-> That is why the wire post-pass (**phase D** — step 4b of the §5 pseudocode, pinned in
-> full at §8.3.0.4) runs **before** this free — and, being a *global* phase (it may need
-> a ring at the wire's **far** end too), before the free of **any** beveled vertex, not
-> merely this one. The invariant to assert here is the strong one: `v`'s disk is empty
-> *and* nothing incident to it was dropped on the floor to make it so.
->
-> **In vertex mode you need none of §8.3.0.4's machinery to do this.** That section's
-> nearest-boundvert argmin exists because an *edge* bevel gives a wire no ring vert of
-> its own to land on. In vertex mode the wire **is** a ring member (§7.2.1's box), so it
-> has one, and it lies on the wire itself — the re-point is unconditional and local, as
-> step 4b writes it. §3–§6 therefore remain implementable on their own, exactly as the
-> introduction promises; read §8.3.0.4 only when you get to edge mode.
+Every edge that must outlast the bevel needs its replacement before this step. The re-stitch (§6)
+creates the replacement of an edge with a face. It never sees a **wire** spoke (§7.2.1), so the
+wires have a pass of their own (**phase D**, step 4b of the §5 pseudocode). Without it, this step
+deletes the wire and leaves its far vertex loose. The pass may need a ring at the wire's **far**
+end too, so it runs before **any** beveled vertex is removed.
+
+In vertex mode the pass is simple: the wire **is** a ring member (§7.2.1's box), so it has a ring
+vert of its own, which lies on the wire. Only an edge bevel needs the nearest-boundvert search of
+§8.3.0.4, because it gives a wire no ring vert.

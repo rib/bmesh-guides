@@ -64,8 +64,8 @@ Two things stage 2 does **not** reach:
 
 - **Surviving (re-stitched, re-pointed) original faces are never
   re-materialised, under either sign.** They keep their own material and their
-  own whole per-face block throughout, just as a re-pointed edge keeps its own
-  per-edge customdata (§6.5 item 1). This holds even at `material >= 0`: the
+  own whole per-face block throughout, just as the edge that replaces an original
+  keeps its per-edge customdata (§6.5 item 1). This holds even at `material >= 0`: the
   re-stitch's rebuilt face is exempt from stage 2 by construction (it is rebuilt
   *as if* `material` were `-1`, no matter what the caller passed), so a caller
   who paints the bevel with slot `3` does not repaint the surfaces around it.

@@ -612,7 +612,9 @@ duplicate faces ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §6.3).
 ### 6.1 Storage slots
 
 These rules use the slot order of [`../BMESH.md`](../BMESH.md) §3, *Storage order*: a new
-element takes the slot freed last, or a new slot at the end when none is free.
+element takes the slot freed last, or a new slot at the end when none is free. If the sweep
+frees the last element of a kind whose pool has more than one chunk, the pool is reset, and the
+next elements of that kind take its slots from the first up.
 
 **Survivors.** No element that survives changes its slot.
 
@@ -640,11 +642,11 @@ through its kind in storage order and deletes the marked elements:
    anchor, again only with such a map. These are the edges that §5.1.1 left unvisited. Any
    face on one goes just before it.
 
-The slot freed last is the first one used again. Without such a map, the next face made
-after the weld therefore takes the slot of the last face in storage order that was dropped
-or became a double, and the ones after it the slots of the earlier such faces, going
-backwards. Then come the slots that were free before the weld and that no split has taken.
-Edges and vertices follow the same pattern.
+Unless its pool was reset, the slot freed last is the first one used again. Without such a
+map, the next face made after the weld therefore takes the slot of the last face in storage
+order that was dropped or became a double, and the ones after it the slots of the earlier
+such faces, going backwards. Then come the slots that were free before the weld and that no
+split has taken. Edges and vertices follow the same pattern.
 
 For example, take a square of 2 × 2 cells over vertices 0 to 8, in rows of three, with each
 cell cut into two triangles. No slot is free. Weld 4 onto 3:

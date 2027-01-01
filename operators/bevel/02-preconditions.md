@@ -84,16 +84,14 @@ closed, open (a mesh boundary), or absent altogether (a face-less wire star).
 That independence is the single most counter-intuitive fact about this operator
 and it is the one implementations get wrong; §6.2 derives it.
 
-Across every case the `n` original incident **edges survive** — each is
-re-pointed so its `v` end now lands on that edge's ring vertex (§6) rather than
-on `v` — and every original incident **face survives**, each re-stitched to gain
-one chamfer edge **per faced step it spans** where its `v` corner was. A face
-normally spans exactly one faced step and so gains exactly one chamfer edge; it
-spans **two** when a wire's ring vert is slotted inside its sector, which happens
-only on a *closed* fan carrying a wire (§7.2.1). Either way the face survives and
-the chamfer edges it mints are ring edges, already counted below. So the only new
-elements are the ring verts, the ring edges, and the cap face; the only removed
-element is `v` itself.
+Across every case each of the `n` original incident edges is replaced by one that ends on that
+edge's ring vertex instead of on `v` (§6.3.1), and each original incident face by one that has
+one chamfer edge **per faced step it spans** where its `v` corner was. A face normally spans
+exactly one faced step and so gains exactly one chamfer edge; it spans **two** when a wire's
+ring vert is slotted inside its sector, which happens only on a *closed* fan carrying a wire
+(§7.2.1). Either way its chamfer edges are ring edges, already counted below. So beyond these
+one-for-one replacements, the only new elements are the ring verts, the ring edges, and the
+cap face; the only removed element is `v` itself.
 
 **Valence `n ≥ 3`** — interior, boundary, or face-less, the same three numbers:
 
@@ -102,10 +100,10 @@ element is `v` itself.
 - **Edges: +n.** The ring is a **cycle** of `n` ring verts in disk order, so it
   has `n` ring edges — one between each consecutive pair `(r_i, r_(i+1))`,
   *including the pair that closes `r_(n−1)` back to `r_0`*. The `n` original
-  incident edges are re-pointed, not added or removed.
+  incident edges are replaced one for one, which does not change the count.
 - **Faces: +1.** The single cap n-gon (a triangle for `n = 3`, a quad for
   `n = 4`, …) spanning the whole ring. The original incident faces are
-  re-stitched, not added or removed.
+  replaced one for one, which does not change the count.
 
 **Valence `n = 2`** — the one genuine special case:
 
@@ -126,19 +124,16 @@ the totals do not. Call a step of the disk cycle — a consecutive ring-vert pai
 those two spokes, and a **gap step** otherwise. Let `s` be the number of faced
 steps, so `n − s` is the number of gap steps:
 
-| Corner | faced steps `s` | gap steps `n − s` | ring edges minted by the re-stitch | ring edges minted by the cap |
+| Corner | faced steps `s` | gap steps `n − s` | ring edges shared with a rebuilt face | ring edges on the cap alone |
 |---|---|---|---|---|
 | Interior (closed fan) | `n` | 0 | `n` | 0 |
 | Boundary (open fan) | `n − 1` | 1 | `n − 1` | 1 |
 | Multi-gap (several gaps: a wire in a gap of its own, or a bow-tie / non-manifold corner whose disk holds two or more disjoint fans — §6.2) | `s` | `n − s` | `s` | `n − s` |
 | Face-less wire star | 0 | `n` | 0 | `n` |
 
-Each **faced** step's chamfer edge is minted while the face spanning that sector
-is re-stitched (§6.1) — that is what gives the face its new chamfer side. Each
-**gap** step has no face to mint its edge, so the **cap** mints it (§6.2). The
-cap adopts the edges that already exist and creates only the missing ones, which
-is why the ring never ends up with a doubled edge (§5.1). The total is `n` ring
-edges either way; only the *provenance* differs.
+The cap creates all `n` ring edges (§5.1). The edge of each **faced** step is then also
+the new side of the face that spans that sector (§6.1). The edge of a **gap** step has no
+such face (§6.2).
 
 In every case the operation is purely **local** to each beveled vertex's
 neighbourhood. When several beveled verts are **non-adjacent** (no two share an

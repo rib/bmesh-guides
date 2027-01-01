@@ -19,13 +19,12 @@ Nothing in this subsection is gated on `segments`, on `vmesh_method`, or on the
 junction/terminal distinction: it is a property of the attribute copy, not of the
 fill.
 
-## 7.7.1 Surviving originals keep their block
+## 7.7.1 The edge that replaces an unbeveled leg keeps its block
 
-Every original edge that is *re-pointed* rather than destroyed — each unbeveled
-leg, whose `v` end moves onto the boundvert / strip vert that absorbed it (§7.6.1,
-§7.5) — keeps its identity and therefore its per-edge customdata **unchanged**.
-This is §6.5 item 1 verbatim. The beveled edge `E` itself is the one original that
-does *not* survive: it is consumed by its strip, and its block lives on only
+Each unbeveled leg is replaced by a new edge with the same per-edge customdata. The new edge ends
+at the boundvert / strip vert that absorbed the leg (§7.6.1, §7.5) instead of at `v`. This is the
+rule of §6.5 item 1. The beveled edge `E` itself has no such replacement: it is consumed by its
+strip, and its block lives on only
 through the copies below.
 
 ## 7.7.2 The beveled edge's own block: the two outer longitudinal edges
@@ -178,7 +177,7 @@ Tag every cube edge with a distinct per-edge value and bevel **one** edge,
 | The `segments − 1` interior longitudinal edges | default |
 | The `segments` far-end chain edges at `v0` | `{0,3}`'s — the winding-outgoing leg of the face absorbing `v0` |
 | The `segments` far-end chain edges at `v1` | `{1,5}`'s — likewise at `v1` |
-| Every re-pointed leg | its own, unchanged |
+| The edge that replaces each unbeveled leg | the leg's |
 
 **Derive the two donor legs, don't take them on trust.** The cube corner `v0` is
 already decorated in §6.6.1.1: its three surface edges are `{0,1}` (here `E`),

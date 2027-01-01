@@ -92,14 +92,90 @@ fixed-size slots in large contiguous chunks:
 chunks in the order they were added and, inside a chunk, the slots in address
 order, skipping free slots. That is the "storage order" operators observe when
 they iterate every vertex, edge or face. A new element takes the most recently
-freed slot that is still free: the free list is last-in, first-out. With no
-free slot, the pool appends a chunk and hands out its slots in address order.
+freed slot that is still free: the free list is last-in, first-out. When no freed
+slot is left, it takes the first slot never used in the last chunk. When that chunk is
+full too, the pool appends a chunk and hands out its slots in address order.
 So on a mesh with no deletions, new elements come after every existing one in
 creation order, while a mesh with earlier deletions refills the vacated slots
-newest-freed first. One case breaks the last-in rule. When the last element of a
-kind is freed and its pool has more than one chunk, the pool drops every chunk
-but the first and rebuilds that chunk's free list in address order. A pool with
-a single chunk keeps its list.
+newest-freed first. One case breaks the last-in rule: a pool that is emptied while it
+has more than one chunk is reset.
+
+**Chunk capacity.** Every chunk of a pool holds the same number of elements. The
+number depends on the kind and on whether the mesh has tool flags (§7). On a 64-bit build it is:
+
+| Kind | With tool flags | Without |
+|---|---|---|
+| Vertex | 584 | 682 |
+| Edge | 1638 | 1820 |
+| Loop | 3640 | 3640 |
+| Face | 584 | 682 |
+
+The numbers with tool flags were measured on BMesh. Those without come from
+reading its code and have not been measured.
+
+**Pool reset.** Each time an element is freed, its pool is reset if both of these hold:
+
+- No element of that kind is left.
+- The pool has more than one chunk.
+
+A reset drops every chunk but the first and forgets the order in which slots were freed. The
+next elements take the slots of the first chunk from the first to the last. When the
+first chunk is full, the pool appends another and hands out its slots in order, as a newly made
+pool does. If only the first condition holds, nothing changes and the
+slot freed last is still the first to be reused.
+
+A mesh made empty starts with one chunk of each kind, and a chunk is appended only when a new
+element finds no free slot. A pool that never held more elements at one time than one
+chunk holds therefore has one chunk and is not reset. Freeing elements drops chunks only through
+a reset, so a pool that once held more is reset when it is emptied, however few elements it held
+just before. After a reset it must grow past one chunk again before it can be reset again.
+
+Clearing the whole mesh is different. It replaces every pool with a new one of one chunk, whatever
+the old pool held, so slots are handed out from the first up.
+
+The four pools are independent. Freeing 585 quads one by one resets the face pool, but not the
+loop pool, which held 2340 loops in one chunk. Vertices and edges that stay keep their slots.
+An operation that creates its new elements before it frees the old ones never empties the pool,
+so the order of its creations and frees matters.
+
+With slots numbered from 0, chunk after chunk, a pool in a mesh made empty behaves like this:
+
+```rust
+struct Pool {
+    capacity: usize,    // slots in one chunk
+    room: usize,        // slots in all chunks; starts at `capacity`
+    never_used: usize,  // the lowest slot not used since the pool was made or last reset; starts at 0
+    freed: Vec<usize>,  // the slot freed last is at the end
+    live: usize,
+}
+
+fn take_slot(pool: &mut Pool) -> usize {
+    pool.live += 1;
+    if let Some(slot) = pool.freed.pop() {
+        return slot;
+    }
+    if pool.never_used == pool.room {
+        pool.room += pool.capacity;
+    }
+    pool.never_used += 1;
+    pool.never_used - 1
+}
+
+fn free_slot(pool: &mut Pool, slot: usize) {
+    pool.live -= 1;
+    pool.freed.push(slot);
+    if pool.live == 0 && pool.room > pool.capacity {
+        pool.freed.clear();
+        pool.never_used = 0;
+        pool.room = pool.capacity;
+    }
+}
+```
+
+Example: a mesh with tool flags was made empty and given only vertices, which are then freed
+from slot 0 up. If 584 were made, the pool has one chunk, and new vertices take slots 583, 582,
+581 and so on. If 585 were made, the last free resets the pool, and new vertices take slots 0, 1,
+2 and so on.
 
 **Elements made during a walk.** A walk reads the pool as it goes. It comes to an element
 made after it started only if the element's slot is still ahead:
@@ -118,11 +194,11 @@ current one and the next, and every element made while it handles the last. If t
 is in the last slot of the last chunk, it also misses a chunk added while it handles the
 current one.
 
-The exception depends on where chunks end. In a mesh with tool flags (§7), a chunk of the edge
-pool holds 1638 edges. A mesh made empty starts with one chunk of each kind and adds one at a
-time, so the last slots of its edge pool are 1637, 3275 and so on, counting from 0. A mesh made
-with room for a known number of elements can start with more chunks. Its last slot is then
-further on, and the same edges in the same slots can give another result.
+The exception depends on where chunks end. In a mesh with tool flags, a chunk of the edge pool
+holds 1638 edges. A mesh made empty starts with one chunk of each kind and adds one at a time, so
+the last slots of its edge pool are 1637, 3275 and so on, counting from 0. A mesh made with room
+for a known number of elements can start with more chunks. Its last slot is then further on, and
+the same edges in the same slots can give another result.
 [`operators/WELD_VERTS.md`](operators/WELD_VERTS.md) §5.1.1 shows a walk that depends on all
 three rules.
 

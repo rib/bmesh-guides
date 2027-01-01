@@ -19,22 +19,19 @@ input mesh and `offset`, the post-operator meshes are **isomorphic per
   slide clamp lands a vertex exactly `5e-5` — five quanta — short of an endpoint,
   which the exact comparison distinguishes from the §7.5.2 span clamp's snap
   *onto* the endpoint, and the tolerant one does not.
-- **Sub-element customdata identity.** Per-edge customdata on the new edges
-  follows the §6.5 inheritance: surviving (re-pointed) edges keep their own
-  layers, and each freshly-minted chamfer / fill edge inherits the per-edge
-  customdata of **the winding-outgoing original edge at `v` of the rebuilt face
-  that minted it** (§6.5.1) — the edge that face's corner at `v` *leaves* along,
-  which is *not* in general the owner of the endpoint the face's boundary walk
-  reaches first. The layer-capturing canonical form pins this per-edge axis (the
-  customdata divergence below is observable only with it). **Per-vertex**
-  customdata on the new geometry follows the §5.2.1 blend and is likewise
-  pinnable with the layer-capturing form — with one carve-out: the
-  patch-interior / apex verts of a multi-segment fill are **not**
-  isomorphism-invariant (§5.2.4) and must not be hard-compared. Per-loop
-  customdata rides the same blend (§5.2.5) but its donor is still stubbed at the
-  §8 fills (cf. the canonical-form note in
-  [`JOIN_TRIANGLES.md`](../JOIN_TRIANGLES.md) §8 and
-  [`CREATE_VERT.md`](../CREATE_VERT.md) §5.1).
+- **Sub-element customdata identity.** Per-edge customdata on the new edges follows the §6.5
+  inheritance: an edge that replaces an original has the original's layers, and each chamfer
+  edge on a rebuilt face inherits the per-edge customdata of **that face's winding-outgoing
+  original edge at `v`** (§6.5.1) — the edge that face's corner at `v` *leaves* along, which
+  is *not* in general the owner of the endpoint the face's boundary walk reaches first. The
+  layer-capturing canonical form pins this per-edge axis (the customdata divergence below is
+  observable only with it). **Per-vertex** customdata on the new geometry follows the §5.2.1
+  blend and is likewise pinnable with the layer-capturing form — with one carve-out: the
+  patch-interior / apex verts of a multi-segment fill are **not** isomorphism-invariant
+  (§5.2.4) and must not be hard-compared. Per-loop customdata rides the same blend (§5.2.5)
+  but its donor is still stubbed at the §8 fills (cf. the canonical-form note in
+  [`JOIN_TRIANGLES.md`](../JOIN_TRIANGLES.md) §8 and [`CREATE_VERT.md`](../CREATE_VERT.md)
+  §5.1).
 - **Which boundvert an *on-axis* wire spoke re-attaches to (§8.3.0.4).** The
   re-attachment is a Euclidean argmin over the ring's boundverts, and it is a
   genuine, assertable invariant **whenever it discriminates** — an off-axis wire
@@ -83,12 +80,12 @@ Strong A/B cases for the foundational case (building on
   is the pin that discriminates the real rule from the valence-2 accident.
 - **Non-manifold (bow-tie) corner, valence 4, two gaps → still one cap.** Two
   triangles meeting at a single vertex: 5 / 6 / 2 in, **8 / 10 / 3** out, sizes
-  `[4, 4, 4]` — one quad cap over all four ring verts, both gap edges cap-minted
+  `[4, 4, 4]` — one quad cap over all four ring verts, both gap edges on the cap alone
   (§6.2, "Multiple gaps"). The pin that stops "manifold corner" being read into the
   eligibility test (§2.1), and the only one that exercises `s = 2` with `n − s = 2`.
 - **Face-less wire star → cap over the wires' ring verts.** A hub with three
   wire spokes and no faces at all (§6.2.1): the hub is consumed, each wire is
-  re-pointed onto its own ring vert, and a **triangular cap** floats over the
+  replaced by one that ends on its own ring vert, and a **triangular cap** floats over the
   three of them. `4 V / 3 E / 0 F` in, `6 V / 6 E / 1 F` out. The two-wire hub is
   the companion pin: no cap, but the ring edge is still minted (`3/2/0` →
   `4/3/0`). Both fail loudly against any implementation that treats "has no
@@ -139,31 +136,27 @@ Strong A/B cases for the foundational case (building on
   at `offset > L` — strictly greater — so the meaningful contrast needs the
   shared-edge pair, §4.4.3.)
 
-- **Per-edge customdata inheritance on the new edges (§6.5).** Tag every cube
-  edge with a distinct per-edge value (a Float3 `tint`, the shared edge `{0,1}`
-  with a marker value) and bevel the two adjacent corners `0` and `1` in one
-  call (the §6.4 adjacent surgery, `clamp_overlap = true`, modest `offset`).
-  Compare the **layer-capturing** canonical form. The surviving shared edge `E`
-  keeps `{0,1}`'s value (it is `{0,1}` re-pointed, §6.4.3); every re-pointed
-  corner-adjacent edge keeps its own value (§6.5 item 1); and each freshly-minted
-  corner-fill chamfer edge inherits from **the winding-outgoing original edge at
-  that corner of the rebuilt face that minted it** (§6.5.1). So `{0,1}`'s marker
-  value lands, at each of the two corners, on the chamfer minted by the face that
-  **leaves** that corner along `{0,1}` — and because the two faces straddling
-  `{0,1}` traverse it in opposite directions, that is a *different* one of the two
-  at each corner (§6.4.3). Pin it that way round: an expectation phrased as "the
-  chamfer next to where `{0,1}` *entered* the corner" is the inverted reading, and
-  it names the chamfer minted by the face that arrives along `{0,1}`, which
-  inherits from that face's *other* `v`-edge instead. Getting the endpoint the
-  wrong way round rotates the corner's chamfer values by one around the cap — a
-  permutation, so a topology-only or multiset-only check still passes. A
-  default-fill implementation instead
-  zeroes those chamfer edges, which the per-edge canonical axis flags at
-  otherwise-identical topology and position (§6.5.2). This is the pin that
-  catches an implementation that mints the chamfer edges fresh without inheriting
-  their per-edge customdata. (Topology + position are identical between an
-  inheriting and a non-inheriting implementation, so this pin **requires** the
-  layer-capturing canonical form — a topology-only form passes both.)
+- **Per-edge customdata inheritance on the new edges (§6.5).** Tag every cube edge with a
+  distinct per-edge value (a Float3 `tint`, the shared edge `{0,1}` with a marker value) and
+  bevel the two adjacent corners `0` and `1` in one call (the §6.4 adjacent surgery,
+  `clamp_overlap = true`, modest `offset`). Compare the **layer-capturing** canonical form.
+  The edge that replaces `{0,1}` has its value (§6.4.3); every edge that replaces another edge
+  of a corner has that edge's value (§6.5 item 1); and each chamfer edge inherits from **the
+  winding-outgoing original edge at that corner of the rebuilt face it is on** (§6.5.1). So
+  `{0,1}`'s marker value lands, at each of the two corners, on the chamfer of the face that
+  **leaves** that corner along `{0,1}` — and because the two faces straddling `{0,1}` traverse
+  it in opposite directions, that is a *different* one of the two at each corner (§6.4.3). Pin
+  it that way round: an expectation phrased as "the chamfer next to where `{0,1}` *entered*
+  the corner" is the inverted reading, and it names the chamfer of the face that arrives along
+  `{0,1}`, which inherits from that face's *other* `v`-edge instead. Getting the endpoint the
+  wrong way round rotates the corner's chamfer values by one around the cap — a permutation,
+  so a topology-only or multiset-only check still passes. A default-fill implementation
+  instead zeroes those chamfer edges, which the per-edge canonical axis flags at
+  otherwise-identical topology and position (§6.5.2). This is the pin that catches an
+  implementation that creates the chamfer edges without copying per-edge customdata onto them.
+  (Topology + position are identical between an inheriting and a non-inheriting
+  implementation, so this pin **requires** the layer-capturing canonical form — a
+  topology-only form passes both.)
 
 - **Per-vertex customdata on the new verts (§5.2.1).** The failure modes this
   axis has to discriminate are three, and a careless fixture collapses them:

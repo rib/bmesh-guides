@@ -32,10 +32,9 @@ the second:
    header bits** — the create-from-example / attribute-copy facility carries **all**
    header flags except the selection bit ([`../BMESH.md`](../../BMESH.md) §13), which
    is the same carry §5.2.1 step 1 has to defend against on the *vertex* domain
-   (there the tag rides along and must be cleared). So a surviving (re-pointed)
-   original incident edge
-   keeps its own seam / sharp exactly as it keeps its per-edge customdata
-   (§6.5 item 1), and each freshly-minted chamfer / fill edge inherits the seam
+   (there the tag rides along and must be cleared). So the edge that replaces an original incident edge
+   has that edge's seam / sharp exactly as it has its per-edge customdata
+   (§6.5 item 1), and each new chamfer / fill edge inherits the seam
    / sharp of the **rebuilt face's winding-outgoing original edge at `v`** — the
    *same* owning-edge rule as §6.5.1, because it is literally the same copy.
    This inheritance happens **regardless of the `mark_seam` / `mark_sharp`
@@ -321,21 +320,17 @@ result is bit-for-bit the same whether they are on or off.
 The seam / sharp flags still *appear* on the result — but entirely through
 mechanism (1). Concretely, for a beveled corner `v`:
 
-- Every **surviving re-pointed** incident edge of `v` keeps its own seam /
-  sharp (it is the same edge re-pointed, §6.5 item 1).
+- The edge that replaces each incident edge of `v` keeps that edge's seam / sharp (§6.5 item 1).
 - Every freshly-minted **chamfer edge** `(r_i, r_(i+1))` inherits the seam /
   sharp of the original incident edge `e_i` that is the **winding-outgoing** edge
-  at `v` of the rebuilt face that minted it
-  (§6.5.1 / §6.7.1 item 1), subject to the corner-segment contiguity
+  at `v` of the rebuilt face it is on (§6.5.1 / §6.7.1 item 1), subject to the corner-segment contiguity
   suppression of §6.7.1.1 (a chamfer edge carries the flag only when *both* of
   its flanking owning edges carry it).
-- The **cap** edges are the chamfer edges (the cap adopts them, §5.1), so they
-  carry whatever the chamfer-edge inheritance assigned; the cap mints no new
-  flagged edge of its own (the only edge a cap could mint is the open-fan
-  closing edge, §6.2, which inherits nothing and stays unflagged).
+- The **cap** creates every ring edge (§5.1). The ones shared with a rebuilt face get their flags
+  from it, as above. A gap edge (§2.3) has no rebuilt face and stays unflagged.
 
-So a **single** seam running into a beveled corner stays on its surviving
-re-pointed edge and reaches **no** chamfer edge — the §6.7.1.1 contiguity AND
+So a **single** seam running into a beveled corner stays on the edge that
+replaces the seamed one and reaches **no** chamfer edge — the §6.7.1.1 contiguity AND
 suppresses the chamfer spur it would otherwise leave (a chamfer needs *both* its
 flanking incident edges seamed). It is only when **two adjacent incident edges**
 are both seamed that the single chamfer edge running directly between their two

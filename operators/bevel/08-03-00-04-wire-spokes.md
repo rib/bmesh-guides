@@ -12,8 +12,8 @@ because "inert" does not mean "untouched" — the vertex the wire hangs off is
 **The rule, in one sentence.** After **every** beveled vertex's ring is final and
 before **any** beveled vertex is freed, a global post-pass re-attaches each wire
 spoke to the boundvert — of the ring of the beveled vertex it hung off — that lies
-**closest to the wire's far endpoint**, keeping the wire's far endpoint, its
-identity, and its attributes.
+**closest to the wire's far endpoint**, keeping the wire's far endpoint and its
+attributes.
 
 **It is a global phase, not a per-vertex one.** This is the ordering an implementor
 gets wrong first. The post-pass may have to consult the ring at the wire's **far**
@@ -26,25 +26,20 @@ keep it distinct from §6.3's numbered *teardown* schedule, which phase E is a p
 
 ```text
     A.  lay out every beveled vertex's ring          (§7.5 / §7.6 / §8.3.0.2)
-    B.  build the EDGE-mode strips and fills         (§7.1 / §8.3.0.2)
+    B.  build every corner: the VERTEX-mode cap or   (§5 step 3 / §7.6 / §8.3 to §8.5)
+        the EDGE-mode fill, then the EDGE-mode strips  (§7.1 / §8.3.0)
     C.  re-stitch the original faces                 (§6.1 / §6.2)
-    C'. mint the VERTEX-mode cap                     (§5 step 4 / §5.1) — AFTER C,
-                                                     because it ADOPTS the chamfer
-                                                     edges C minted and only CREATES
-                                                     the gap ones (§2.3's provenance)
     D.  ---- WIRE POST-PASS: this section ----       every beveled vertex, all rings final
-    E.  free the consumed vertices                   (§5.1.1's loose-vertex free,
-                                                      = §6.3's teardown step 5)
+    E.  kill the original faces, then the consumed   (§6.3's teardown steps 4 and 5)
+        vertices
 ```
 
-Phase B is the *edge*-mode fill machinery only. The vertex-mode **cap** is not a
-phase-B fill: it runs at C′, after the re-stitch, precisely because its
-adopt-or-create step depends on which chamfer edges C has already built (§5.1). Read
-"cap = fill = phase B" and you invert §2.3's mint/adopt provenance — the cap would
-mint every ring edge and the re-stitch would find them already there.
+In phase B the cap creates every ring edge, and the re-stitch of phase C finds them there
+(§5.1). §6.3.1 gives the order inside each phase.
 
-Phases C/C′ and D may be interleaved per vertex (neither reads the other's output);
-phase E must not begin until phase D has ended for *all* of them.
+Phases C and D may be interleaved per vertex (neither reads the other's output). BMesh does so:
+it rebuilds the faces around a vertex, then re-attaches that vertex's wires.
+Phase E must not begin until phase D has ended for *all* of them.
 
 ```rust
 // The wire post-pass. Runs over every beveled vertex, AFTER every beveled vertex's
@@ -98,14 +93,9 @@ result at the **same** type — two vertex keys, one from the near ring and one 
 from the far ring or the far end itself — with the boundvert → minted-ring-vertex
 projection (`.vert`) happening in both arms, not one.
 
-Equivalently, and this is the framing to implement if your kernel can do it: the wire
-edge is **re-pointed** — its `v`-side endpoint is swapped from `v` to the chosen ring
-vertex, and everything else about it (identity, flags, crease, bevel weight, every
-per-edge customdata layer) stays put. The delete-and-recreate spelling above and the
-re-point spelling are observationally the same, *provided* the recreated edge carries
-the original's attribute block; a recreate that mints a default-valued edge is a
-per-edge-customdata divergence (§7.7), not a topology one, so it will pass a
-topology-only comparison and fail an attribute-aware one.
+Moving the wire's `v` end instead gives the same shape, but not the same result (§6.3). The new
+edge must carry the original's attribute block. One created with default values is a
+per-edge-customdata divergence (§7.7), which a topology-only comparison does not see.
 
 **The five things the rule pins.**
 
@@ -275,23 +265,21 @@ topology-only comparison and fail an attribute-aware one.
    run, hence no role in the seam / sharp propagation of §6.7.1.1 (which is an AND over
    a rebuilt face's corner run) and no role in the customdata donor rules of §6.6.1
    (which are keyed on faces). A wire spoke is not a donor for anything. What it does
-   keep is its *own* edge attributes, per the re-point framing above.
+   keep is its *own* edge attributes, which the new edge copies.
 
 </li>
 </ol>
 
-**Is the re-pointed wire in `edges.out`?** **No.** §6.3's output rule reports a new
-edge iff it is incident to at least one **minted bevel face**, and the re-attached
-wire — still face-less by construction — touches none. It is not "new" in the sense
-the output slots mean, either: it is the *same* edge, re-pointed. §6.3's exception is
-narrower than it may look: it fires for the ring chain of a beveled vertex that has **no
-incident faces at all**, so that its chain bounds nothing whatsoever — not for every
-face-less edge the operator touches. A wire spoke re-attached here hangs off a vertex
-that *did* have faces (that is what gave it a ring to land on), so the exception does
-not reach it. (If you carry §6.3's exception in a form that says "wire edges of the
-bevel are reported", or in a form keyed on the *edge* being face-less rather than the
-*vertex*, tighten it — the §6.2 boundary corner is a face-less-edge case that is
-nonetheless **withheld**.)
+**Is the re-attached wire in `edges.out`?** **No.** §6.3's output rule reports a new edge iff
+it is incident to at least one **minted bevel face**, and the re-attached wire — still
+face-less by construction — touches none. It is a new edge, but that is not enough. §6.3's
+exception is narrower than it may look: it fires for the ring chain of a beveled vertex that
+has **no incident faces at all**, so that its chain bounds nothing whatsoever — not for every
+face-less edge the operator touches. A wire spoke re-attached here hangs off a vertex that
+*did* have faces (that is what gave it a ring to land on), so the exception does not reach it.
+(If you carry §6.3's exception in a form that says "wire edges of the bevel are reported", or
+in a form keyed on the *edge* being face-less rather than the *vertex*, tighten it — the §6.2
+boundary corner is a face-less-edge case that is nonetheless **withheld**.)
 
 ---
 
@@ -399,21 +387,21 @@ that is what a discriminating fixture buys you.
            + 1 (the wire tip, untouched)                                      = 13
 
     edges  12 original grid edges
-           − 1  E itself, consumed                               ⇒ 11 survive
-             ·  c's three legs   — RE-POINTED onto ring verts, not new: no delta
+           − 1  E itself, consumed                               ⇒ 11 left
+             ·  c's three legs   — each replaced by one that ends on a ring vert: no delta
              ·  b's two legs     — likewise: no delta
            + 3  ring edges at c  (start–end, end–leg, leg–start)
            + 1  ring edge at b   (its two boundverts joined: start–end)
            + 2  strip rails      (start_c–start_b, end_c–end_b: the chamfer's sides)
                                                                  ⇒ 11 + 6 = 17
-           + 1  the wire — re-pointed, so neither created nor destroyed     = 18
+           + 1  the wire, replaced by one new edge                          = 18
 
     faces  4 rebuilt originals + 1 strip quad + 1 fan triangle                  = 6
 ```
 
 **13 V / 18 E / 6 F** — which is exactly what the oracle emits. Note how the edge
-column works: a *leg* is re-pointed (survives, no delta), the beveled edge `E` is
-consumed, and the **new** edges are exactly the ring edges plus the strip rails. That
+column works: a *leg* is replaced one for one (no delta), the beveled edge `E` is
+consumed, and the edges that add to the count are exactly the ring edges plus the strip rails. That
 is the column implementations most often get wrong, because it is tempting to count
 the legs as new.
 

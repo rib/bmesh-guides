@@ -8,13 +8,11 @@ inherits an adjacent original face's **whole per-face block** — material slot
 field of that block afterwards (§6.6). One fill — the §8.3 cutoff — is the
 exception, and mints its faces with no donor at all (§6.6.1.3).
 
-**Per-edge** customdata is likewise covered elsewhere: each surviving
-(re-pointed) original edge keeps its own per-edge layers unchanged, and each
-freshly-minted chamfer / fill edge **inherits** the per-edge customdata of an
-original incident edge of `v` by the rule in **§6.5** (a chamfer edge minted in a
-rebuilt face inherits from that face's **winding-outgoing** original edge at
-`v`). Nothing per-edge is defaulted or blended — the per-edge axis is a *copy*
-axis.
+**Per-edge** customdata is likewise covered elsewhere: the edge that replaces an original one
+has its per-edge layers, and each new chamfer / fill edge **inherits** the per-edge customdata
+of an original incident edge of `v` by the rule in **§6.5** (a chamfer edge on a rebuilt face
+inherits from that face's **winding-outgoing** original edge at `v`). Nothing per-edge is
+defaulted or blended — the per-edge axis is a *copy* axis.
 
 What this subsection specifies is the **per-vertex** axis: the customdata block
 of every vertex the operator mints. It is **neither defaulted nor copied** — it
@@ -435,7 +433,7 @@ choices left:
 (The `t` in the drawing is small — `r_i` sits near `v`, not near the middle — to
 match the worked numbers below, where `t = 0.125`. The dotted stub below `r_i` is a
 reminder that nothing survives between `r_i` and where `v` used to be: the original
-edge `e_i` is *re-pointed* to `r_i`, and `v` itself is freed.)
+edge `e_i` is replaced by one that ends at `r_i`, and `v` itself is freed.)
 
 Worked, on the standard cube (edge length `2`, corner `v` with far endpoints
 `a`, `b`, `c`), at `offset = 0.25` under `offset_type = OFFSET` ⇒ `t = 0.125` on

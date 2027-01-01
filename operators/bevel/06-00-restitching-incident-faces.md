@@ -25,8 +25,8 @@ those two edges — and **which neighbour is which is fixed by §3.2, not free**
 `f_i` is by definition the face that *leaves* `v` along `e_i`, so in `f_i`'s own
 winding `next` lies on `e_i` and `prev` lies on `e_(i+1)`. The re-stitch replaces
 the single `v` with the pair `r_(i+1), r_i` — in **that** order, which is the one
-that keeps `f_i`'s winding, because each original edge survives with its `v`-end
-re-pointed onto its own ring vert (§6.2's picture), so the ring vert adjacent to
+that keeps `f_i`'s winding, because the edge that replaces each original edge
+ends on that edge's own ring vert (§6.2's picture), so the ring vert adjacent to
 `next` must be `next`'s own edge's ring vert, `r_i`:
 
 [![Before the cut, f_i enters v on e_(i+1) and leaves on e_i. After the cut, f_i crosses the chamfer from r_(i+1) to r_i and the cap crosses it in reverse.](../../assets/illustrations/bevel-chamfer-winding-light.webp)](../../assets/illustrations/bevel-chamfer-winding-light.webp)
@@ -62,7 +62,7 @@ edges are the edges it shares with the cap face. In the ordinary case a face spa
 exactly one step and so gains exactly one corner and one edge, `(r_i, r_(i+1))`.
 The **one** exception in the whole of §3–§6 is the closed-fan wire host of §7.2.1:
 a wire's ring vert is slotted between two spokes that *do* share a face, so that
-face spans two steps — it picks up **three** ring verts and mints **two** chamfer
+face spans two steps — it picks up **three** ring verts and has **two** chamfer
 edges (traversed, in the host face's winding, `r_(i+1) → r_wire → r_i`, the same
 descending sense as the ordinary one-step case). Everything else here is unchanged, including the
 manifold conclusion: after the walk, every chamfer edge is on exactly two faces —
@@ -80,13 +80,13 @@ midpoint* is valence 3).
 
 **The rule.** The ring is the **disk cycle** of `v`, and a cycle has no ends. The
 open fan does not open the ring — it merely means that one step of the ring, the
-one that crosses the faceless **gap**, has no incident face to have built its
-edge during the re-stitch. So:
+one that crosses the faceless **gap**, has no incident face on its
+edge. So:
 
-- Every incident face is re-stitched exactly as in §6.1, each minting the chamfer
-  edge of its own sector.
-- The ring is then **closed** across the gap by one further edge,
-  `(r_(n−1), r_0)`, which nothing has built yet.
+- Every incident face is re-stitched exactly as in §6.1, and has the chamfer edge of
+  its own sector as a side.
+- The ring is **closed** across the gap by one further edge, `(r_(n−1), r_0)`, which
+  no re-stitched face uses.
 - The whole ring — all `n` ring verts, the `n − 1` chamfer edges and the one gap
   edge — is **capped by an n-gon**, exactly as for an interior corner (§6.1).
 
@@ -127,9 +127,9 @@ boundary corner and the mesh's outline changes there — that is intended.
                                      (e_0 and e_2 survive too, re-pointed
         (gap below)                   onto r_0 and r_2)
 
-   3 ring verts, 3 ring edges: the chamfers r_0—r_1 (minted by f_0's re-stitch)
-   and r_1—r_2 (minted by f_1's), plus the chord r_2—r_0 across the GAP, which
-   no face built and the CAP therefore mints. One triangular cap over all three.
+   3 ring verts, 3 ring edges: the chamfers r_0—r_1 (shared with f_0')
+   and r_1—r_2 (shared with f_1'), plus the chord r_2—r_0 across the GAP, which
+   only the CAP uses. One triangular cap over all three.
    The cap is exactly the union of the two wedges (r_0,v,r_1) and (r_1,v,r_2).
    Delta: +2 V (3 ring verts − v), +3 E, +1 F.
 
@@ -170,8 +170,8 @@ gets exactly **one** cap n-gon over the whole ring. Two shapes reach this:
   In: 5 V / 6 E / 2 F. Out: **8 V / 10 E / 3 F**, face sizes `[4, 4, 4]` — the
   two triangles each rebuilt one side larger (two quads), and **one quad cap** over
   all four ring verts, closing both gaps. That is §2.3's multi-gap row exactly:
-  `+(n−1) = +3` V, `+n = +4` E (two chamfers minted by the re-stitch, two gap edges
-  minted by the cap), `+1` F. Pinned by
+  `+(n−1) = +3` V, `+n = +4` E (two chamfers shared with a rebuilt face, two gap
+  edges on the cap alone), `+1` F. Pinned by
   `bevel_vertex_multi_gap_bowtie_corner_gets_one_quad_cap_oracle`.
 
   > **One caveat, at three or more chains.** With exactly two chains the cyclic
@@ -228,8 +228,8 @@ no face to share an edge with, the cap's winding is unobservable here (§5.1).
 mechanism detail. Each incident original face `f` is **killed** — once every new
 and rebuilt face in the whole operation has been constructed — and the polygon
 standing in its place is a **new face with new identity**, built from `f`'s
-expanded corner list with `f` itself (pre-bevel) as its template. The teardown, in
-order (§5.2.1 fact (c)):
+expanded corner list with `f` itself (pre-bevel) as its template. The teardown, with
+the step numbers of §5.2.1 fact (c) (§6.3.1 gives the full order of creation and removal):
 
 ```
    0. analyse the TAGGED verts; UNTAG each one that fails the §2.1 eligibility
@@ -254,10 +254,11 @@ vertex that happened to be in the input set — geometry BMesh leaves untouched.
 both in place, the sweep's victims are exactly the vertices that have a bevel
 record, and an implementation may assert that.
 
-Structurally, `v` is loose by then — no loop references it and no edge remains
-incident to it — so the free itself is the bare **free-of-loose-vertex** primitive
-of §5.1.1, not an Euler join (the radial-edge guide does not yet document that
-primitive explicitly).
+No loop references `v` by then, but its original edges are still incident to it, without
+faces. BMesh kills them with the vertex (§6.3.1). Re-pointing the original edges gives the same
+shape, but not the same result. Each edge would keep its slot, its place in the disk cycle of its
+far vertex, and its selection. In BMesh the new edge has a new slot, joins that disk cycle as a
+new edge, and is not selected.
 
 **What "rebuilt" costs the rebuilt face.** Being minted from a template (§6.6
 stage 1 — the create-from-example facility of [`../BMESH.md`](../../BMESH.md) §13), a
@@ -298,8 +299,7 @@ output rule is *not* "everything I created". Per domain:
   valence-2 §6.2 boundary corner below is precisely a case where the chamfer edge
   touches no minted face and is nonetheless **withheld**, because it does bound the
   rebuilt original. In particular a **wire spoke** re-attached by §8.3.0.4 is **not**
-  reported either — it is incident to no minted face, and it is not even a new edge,
-  merely a re-pointed one.)
+  reported either — it is a new edge, but it touches no minted face.)
 
 **That edge rule has a visible consequence on the *valence-2* boundary case (§6.2),
 and it is easy to mistake for a bug.** Bevel one **corner** vertex of an open grid at
@@ -345,6 +345,95 @@ keeps the two rings from colliding when the offset is large is `clamp_overlap`,
 with both corners already expanded — a consequence of the deferred-kill schedule,
 and one an incremental in-place rewrite gets wrong.
 
+### 6.3.1 Order of creation and removal
+
+The order decides which slots the new faces and loops take ([`../BMESH.md`](../../BMESH.md) §3).
+Every step below finishes for the whole mesh before the next one starts. "Each beveled vertex"
+means in vertex storage order, and "each beveled edge" in edge storage order.
+
+| Step | `affect = VERTICES` | `affect = EDGES` |
+|---|---|---|
+| 1 | For each beveled vertex: create its new vertices, then its cap (§5), or the edge between its two new vertices if it has two wires and no face | For each beveled vertex: create its new vertices, then the faces that fill its corner (§7.6, §8.3 to §8.5) |
+| 2 | — | For each beveled edge: create its strip, one face per segment (§7.1, §8.3.0) |
+| 3 | For each beveled vertex: rebuild the faces around it, then re-attach its wires (§8.3.0.4) | The same |
+| 4 | Kill the original faces | The same |
+| 5 | For each beveled vertex: kill its edges, then the vertex | The same |
+
+No face is killed before step 4. By then every cap, corner fill, strip and rebuilt face exists.
+Do not kill an original face right before or after its own replacement is created.
+
+**Step 1, the new vertices.** Create the vertices on the ring first, in ring order from the
+ring's first one (§7.6.1.2 says which that is), and the profile and inner vertices after them.
+With more than one segment, the fill of §8.11 takes the place of the cap. Ring order is not
+the stored disk order: at a corner of a lone quad, with two edges of one face each, the ring
+starts on the edge that comes last in the disk.
+
+**Steps 1 and 2, the faces inside one fill or strip.**
+
+- *Adjacency grid* (§8.5): the quads in the order of their first corner `(i, j, k)`, with `i`
+  outermost, then `j`, then `k`, each from 0 up. With odd `segments`, the centre face comes last.
+- *Cutoff* (§8.3.2): one cut face per sector in ring order, then the bottom face.
+- *Strip*: quad 1 to quad `segments` of §8.3.0, where `p` is the first stored end of the edge
+  and its chain starts at the first, in ring order, of the two boundverts beside the edge.
+
+This section does not give the order for the terminal fan (§8.3.0.2).
+
+**Step 3, the rebuilt faces.** Visit the faces around each beveled vertex in the order of the fan
+([`../RADIAL_EDGE_STRUCTURE.md`](../../RADIAL_EDGE_STRUCTURE.md) §6.5), and skip a face that an
+earlier vertex has rebuilt already. The new corner list starts at the first corner of the
+original face and follows its loop cycle. A beveled corner contributes its new vertices at its
+place in the list. Creating the face creates its missing edges first, the one that closes the
+ring before the others, then the face and its loops from the first corner on. So the loops take
+their slots in the order of the corner list.
+
+**Step 4, the original faces.** Killing a face frees its loops from its first corner on, then
+the face. BMesh kills the originals in an order that depends on their memory addresses. It is
+neither storage order nor the order of step 3, and can differ between two runs on the same
+mesh. So with two or more original faces, which freed slot is reused first is not fixed. What
+is fixed:
+
+- The bevel's own faces and loops never take a slot of an original face, because the originals
+  are still alive.
+- After the bevel, the free lists of faces and loops have the slots of the originals on top. The
+  next faces and loops take those slots before any other.
+- With one original face the order is fixed too. The next face takes its slot, and the next
+  loops take the slots of its loops, last corner first.
+
+An implementation can kill the originals in any order. The order of step 3 is a good choice.
+
+**No pool is emptied.** The face and loop pools hold the new elements when the last original is
+killed, so they are never reset, even if the bevel replaces every face of the mesh (BMESH.md §3).
+
+**Step 5, the edges.** Every edge that touches a beveled vertex is still there at step 5, without
+faces. Killing the vertex kills those edges from the disk anchor on, then frees the vertex. The
+edge that takes the place of such an edge in the result is a new element. It gets the original's
+attributes (§6.5) and was created with the first new face that uses it, or in step 3 if it is a
+wire. Where this guide says that an original edge survives with its end re-pointed, it describes
+the shape of the result, not the identity or the slot of the edge.
+
+**Radial order.** An edge with neither end beveled keeps its place in the mesh, and its faces can
+be rebuilt. In step 3 the loop of each new face goes in right after the entry of the radial cycle
+and becomes the entry (RADIAL_EDGE_STRUCTURE.md §6.5), while the loops of the originals are still
+in the cycle. Step 4 then removes the original loops. None of them is the entry, so the entry
+stays on the last face built, and the order of the kills does not matter.
+
+With one or two faces on the edge, killing each original before its replacement is created gives
+the same cycle. With three or more it can give another one. Take an edge with the loops of the
+faces `A`, `B`, `C` in radial order and the entry on `A`, where only `A` is rebuilt, as `A'`:
+
+```
+all built first    A B C   ->  A' joins after A   A A' B C   ->  kill A   A' B C
+killed first       A B C   ->  kill A, entry B    B C        ->  A' joins after B   A' C B
+```
+
+Both cycles are written from the entry on, except the one with `A` still in it. In the second,
+`B` and `C` have changed places.
+
+**Example.** A mesh has one quad, in face slot 0 with loops in slots 0 to 3, and all four corners
+are beveled with one segment. Each corner has two edges, so there are no caps (§2.3). Step 3
+creates an octagon in face slot 1 with loops in slots 4 to 11. Step 4 frees the loop slots 0, 1, 2
+and 3, then face slot 0. A triangle made next takes face slot 0 and loop slots 3, 2 and 1.
+
 ## 6.4 Adjacent corners: two beveled verts sharing an edge
 
 §3–§6.3 specify the surgery for **one** beveled vertex in isolation, where every
@@ -379,22 +468,19 @@ shared edge produces **two** ring verts, one owned by each corner:
                                        the surviving inner segment of E
 ```
 
-The non-negotiable requirement: **both `r_a` and `r_b` are measured from the
-original edge `E`** — its original endpoints `a`, `b` and original direction
-`normalize(b − a)`. `r_a = a + normalize(b − a)·d_a` and
-`r_b = b + normalize(a − b)·d_b = b − normalize(b − a)·d_b`. An implementation
-that beveled `a` to completion *first* — cutting `a`'s corner, re-pointing `E`'s
-`a`-end onto `r_a`, and thereby replacing the edge `{a, b}` with a shorter edge
-`{r_a, b}` — would then place `r_b` by sliding along that *recreated, shortened*
-chamfer edge, measuring `d_b` from `r_a` instead of from the original `a`. That
-yields the wrong position for `r_b` (and a wrong inner-segment length). The fix
-is structural, not numeric: **place every ring vert of every beveled corner
-before performing any corner's face surgery.** Concretely, gather each beveled
-vertex's local frame (its disk-ordered incident edges, their far endpoints, and
-the resulting slide distances) up front while the mesh is still pristine, place
-all ring verts, and only then walk the faces (§6.1) and build the caps (§5). With
-that ordering, `E`'s original `a`→`b` direction and length `L = |b − a|` are
-still readable when `r_b` is placed, because nothing has yet re-pointed `E`.
+The non-negotiable requirement: **both `r_a` and `r_b` are measured from the original edge
+`E`** — its original endpoints `a`, `b` and original direction `normalize(b − a)`. `r_a = a +
+normalize(b − a)·d_a` and `r_b = b + normalize(a − b)·d_b = b − normalize(b − a)·d_b`. An
+implementation that beveled `a` to completion *first* — cutting `a`'s corner and thereby
+replacing the edge `{a, b}` with a shorter edge `{r_a, b}` — would then place `r_b` by sliding
+along that *recreated, shortened* chamfer edge, measuring `d_b` from `r_a` instead of from the
+original `a`. That yields the wrong position for `r_b` (and a wrong inner-segment length). The
+fix is structural, not numeric: **place every ring vert of every beveled corner before
+performing any corner's face surgery.** Concretely, gather each beveled vertex's local frame
+(its disk-ordered incident edges, their far endpoints, and the resulting slide distances) up
+front while the mesh is still pristine, place all ring verts, and only then build the caps
+(§5) and rebuild the faces (§6.1). With that ordering, `E`'s original `a`→`b` direction and
+length `L = |b − a|` are still readable when `r_b` is placed, because `E` is still there.
 
 When `clamp_overlap` is off and `d_a + d_b > L`, the two ring verts **cross past
 each other** along `E` (`r_a` lands beyond `r_b`), producing a self-overlapping
@@ -445,15 +531,15 @@ beveled corners. At `a`'s corner, the two incident edges of `f` are `E` and `f`'
 the ring vert of that other edge, with a new chamfer edge between them (§6.1). At
 `b`'s corner, symmetrically, `b` is replaced by `r_b` (the ring vert of `E` from
 `b`'s side) and the ring vert of `f`'s other `b`-edge, with `b`'s chamfer edge
-between *those*. The boundary edge `E` itself, which connected `a` to `b`, now
-connects **`r_a` to `r_b`** — it is the **surviving inner segment**. So `f`'s
+between *those*. The boundary edge `E` itself, which connected `a` to `b`, is
+replaced by one between **`r_a` and `r_b`**, the **surviving inner segment**. So `f`'s
 boundary, around the `E` side, goes:
 
 [![The boundary runs from prevA through a and b to nextB. After the cuts it runs from prevA through r_a', r_a, r_b and r_b' to nextB. Both walks return to prevA.](../../assets/illustrations/bevel-adjacent-corners-light.webp)](../../assets/illustrations/bevel-adjacent-corners-light.webp)
 
 *Bevel the two valence-two corners `a` and `b` of a single quad with
-one segment each. The new face has six sides. The heavy edge `E` survives as
-`r_a`–`r_b` between the two sloping chamfers. In both views the inset
+one segment each. The new face has six sides. The heavy edge `r_a`–`r_b` takes the place of `E`
+between the two sloping chamfers. In both views the inset
 arrows follow the boundary back along `nextB`–`prevA`.*
 
 <details markdown>
@@ -471,9 +557,8 @@ arrows follow the boundary back along `nextB`–`prevA`.*
 
        ... prevA --- r_a' --- r_a ----- r_b --- r_b' --- nextB ...
                        \_______/   \_____/   \_______/
-                     a's chamfer   surviving   b's chamfer
-                        edge       segment of    edge
-                                    E (r_a–r_b)
+                     a's chamfer  in place of  b's chamfer
+                        edge       E (r_a–r_b)   edge
 
    where r_a' = ring vert of a's other f-edge,
          r_b' = ring vert of b's other f-edge.
@@ -481,15 +566,10 @@ arrows follow the boundary back along `nextB`–`prevA`.*
 
 </details>
 
-So **`E` survives** as the segment `r_a`–`r_b`. It is *not* destroyed and rebuilt;
-it keeps the original edge's identity (and any per-edge attributes), simply
-re-pointed at both ends from `{a, b}` to `{r_a, r_b}`. Each corner's chamfer edge
-(`r_a'`–`r_a` and `r_b'`–`r_b`) is a fresh edge minted by that corner's §6.1
-re-stitch, exactly as in the isolated case; the surviving segment sits *between*
-the two chamfer edges and is the one piece of `f`'s `E`-side boundary that is
-shared geometry rather than newly minted. The surviving segment keeps `E`'s
-per-edge customdata because it *is* `E` re-pointed; each fresh chamfer edge takes
-its per-edge customdata by inheritance from an original incident edge, per §6.5:
+`E` is replaced by a new edge `r_a`–`r_b` with `E`'s attributes (§6.5). Each corner's chamfer edge
+(`r_a'`–`r_a` and `r_b'`–`r_b`) is a new edge, created by that corner's cap, or by the re-stitch
+if there is no cap. The segment `r_a`–`r_b` sits *between* the two chamfer edges. Each chamfer
+edge takes its per-edge customdata by inheritance from an original incident edge, per §6.5:
 **the donor is that rebuilt face's winding-outgoing original edge at the corner
 in question** (§6.5.1) — *not* the owner of whichever endpoint the boundary walk
 reaches first.
@@ -517,7 +597,7 @@ bevel.
 
 When `f` is the *only* face straddling `E` from the relevant side, this is the
 whole story. When `E` is an interior (manifold) edge with two incident faces,
-**both** incident faces are re-stitched this way; each keeps `E` (as `r_a`–`r_b`)
+**both** incident faces are re-stitched this way; each has `r_a`–`r_b` in place of `E`
 on its boundary, so the surviving segment ends with radial count 2 — the two
 re-stitched faces — exactly the manifold condition (§5.1). In the clamped-collapse
 degenerate (§6.4.2) the surviving segment has zero length, but it is still a real
@@ -531,11 +611,11 @@ between the cap and the one incident face that re-stitch §6.1 cut. With two
 adjacent beveled corners the question is whether the two **caps** interact across
 `E` — and the answer is **no, the caps are independent**.
 
-`r_a` belongs to `a`'s ring and `r_b` to `b`'s ring; they are *different* ring
-verts on *different* caps. The surviving inner segment `r_a`–`r_b` is **not** a
-chamfer edge of either cap — it is the re-pointed original edge `E` (§6.4.3),
-which lives on the re-stitched **faces** that straddled `E`, not on either cap.
-Each cap's boundary is built only from *its own* corner's ring verts:
+`r_a` belongs to `a`'s ring and `r_b` to `b`'s ring; they are *different* ring verts on
+*different* caps. The surviving inner segment `r_a`–`r_b` is **not** a chamfer edge of either
+cap — it is the edge that replaces `E` (§6.4.3), which lives on the re-stitched **faces** that
+straddled `E`, not on either cap. Each cap's boundary is built only from *its own* corner's
+ring verts:
 
 - `a`'s cap is bounded by `a`'s ring verts, including `r_a` but **not** `r_b`;
 - `b`'s cap is bounded by `b`'s ring verts, including `r_b` but **not** `r_a`.
@@ -548,16 +628,15 @@ them: they are two separate cap polygons that happen to have their nearest verts
 (`r_a` and `r_b`) joined by the surviving segment of `E`, which belongs to the
 re-stitched original faces. The chamfer-endpoint that §5.1 assumed "lies on
 exactly the incident face + the cap" still does — for each cap's *own* chamfer
-edges. The `r_a`–`r_b` segment is simply a different kind of edge (a re-pointed
-original edge on two original-face remnants), not a chamfer edge, so §5.1's
+edges. The `r_a`–`r_b` segment is simply a different kind of edge (the replacement
+of an original edge, on two rebuilt faces), not a chamfer edge, so §5.1's
 two-faces-per-chamfer-edge invariant is untouched.
 
-Putting §6.4.1–§6.4.4 together, the adjacent-corner surgery is: **place both
-rings from the original mesh first (§6.4.1); re-stitch each straddling face on
-both corners, keeping `E` as the surviving `r_a`–`r_b` segment (§6.4.3); build
-each corner's cap over its own ring only (§6.4.4); and, if the offset clamped to
-the collision point, accept `r_a` and `r_b` as a coincident pair joined by a
-zero-length `E` (§6.4.2)** — no merge, no connecting face, no recomputation of
+Putting §6.4.1–§6.4.4 together, the adjacent-corner surgery is: **place both rings from the
+original mesh first (§6.4.1); build each corner's cap over its own ring only (§6.4.4);
+re-stitch each straddling face on both corners, with `r_a`–`r_b` in place of `E` (§6.4.3);
+and, if the offset clamped to the collision point, accept `r_a` and `r_b` as a coincident pair
+joined by a zero-length edge (§6.4.2)** — no merge, no connecting face, no recomputation of
 either corner from the other's chamfer.
 
 ## 6.5 Per-edge customdata on the new edges (single-segment vertex bevel)
@@ -573,17 +652,11 @@ axis).
 Two kinds of edge come out of a vertex bevel, and they get their per-edge
 customdata two different ways:
 
-1. **Surviving (re-pointed) original edges.** Each original incident edge `e_i`
-   of `v` is **not** destroyed — it is re-pointed at its `v` end onto its ring
-   vert `r_i` (§6.3; for a shared edge, re-pointed at *both* ends onto `r_a` and
-   `r_b`, §6.4.3). A re-pointed edge keeps its identity, so it keeps its per-edge
-   customdata **unchanged** — there is nothing to copy, the same edge record
-   carries the same layer values from before the bevel to after. This is the
-   §6.4.3 surviving-segment rule generalised to *every* incident edge: the
-   shared edge `E` keeps its CD because it is the same edge re-pointed, and so
-   does every single-beveled-endpoint incident edge.
+1. **Edges that take the place of an original.** Each original edge `e_i` of `v` is replaced by a
+   new edge that ends at `r_i` (at `r_a` and `r_b` for a shared edge, §6.4.3). It takes the
+   original's customdata and all its header flags except selection.
 
-2. **Freshly-minted chamfer / fill edges.** The new edges are the ring/chamfer
+2. **New chamfer / fill edges.** The new edges are the ring/chamfer
    edges `(r_i, r_(i+1))` that close each cut corner (§6.1) and bound the cap
    (§5.1). These edges did not exist before the bevel, so they have no prior
    value to keep — their per-edge customdata is **inherited from an original
@@ -593,20 +666,19 @@ customdata two different ways:
 
 ### 6.5.1 The inheritance rule for chamfer / fill edges
 
-Each chamfer edge is created while a re-stitched incident face is rebuilt
-(§6.1): cutting face `f_i`'s `v` corner into the pair of ring verts `r_(i+1)`,
-`r_i` (in that order — §6.1's descending corner run) mints the
-edge `(r_i, r_(i+1))` between them, and the cap then adopts that same edge
-(§5.1, share-don't-duplicate). The inheritance rule is stated against that
-rebuild, because the rebuild is where the new edge first appears and where its
-source is unambiguous.
+The cap creates each chamfer edge, or the re-stitch does if there is no cap (§6.3.1).
+Either way the edge gets its attributes in the re-stitch: cutting face `f_i`'s `v` corner
+into the pair of ring verts `r_(i+1)`, `r_i` (in that order, §6.1's descending corner run)
+puts the edge `(r_i, r_(i+1))` in the rebuilt face, which copies them onto it. The
+inheritance rule is stated against that rebuild, because it is where the source is
+unambiguous.
 
 Each ring vert has an unambiguous **owning edge**: the original incident edge of
 `v` that it was slid along (§4). A face `f` incident to `v` has exactly *two* of
 `v`'s edges on its boundary, so its rebuilt corner contributes exactly two ring
 verts, owned by those two edges. The rule picks one of the two:
 
-> **A freshly-minted edge in a rebuilt face's corner inherits the per-edge
+> **A new edge on a rebuilt face's corner inherits the per-edge
 > customdata of that face's _winding-outgoing_ original edge at `v`** — the edge
 > along which `f`'s corner at `v` *leaves*, i.e. the one `f`'s loop at `v` points
 > towards. (The other of the two, the edge the corner *arrives* along, is the
@@ -617,7 +689,7 @@ verts, owned by those two edges. The rule picks one of the two:
 `e_i → f_i → e_(i+1)`, which makes `e_i` the winding-outgoing edge of `f_i` at
 `v` — the rule reads:
 
-> **The chamfer edge minted in face `f_i`, running between the ring verts
+> **The chamfer edge on face `f_i`, running between the ring verts
 > `r_i` and `r_(i+1)`, inherits the per-edge customdata of `e_i`.**
 
 **Do not restate this as "the first endpoint of the new edge in the face's
@@ -640,10 +712,9 @@ Implemented as a re-stitch that records, per rebuilt face, its winding-outgoing
 a single pass with no geometry of its own.
 
 The same rule covers the **cap** edges without a separate step, because the cap
-*adopts* the chamfer edges the re-stitch already built (§5.1): the cap mints no
-new ring edge of its own on an interior fan, so every cap edge already carries
-the CD the re-stitch assigned it. The edges a cap mints itself are exactly the
-**gap-step** edges (§2.3's table) — the closing edge of an open fan (§6.2), one
+and the rebuilt faces share the chamfer edges (§5.1). On an interior fan every cap
+edge is in a rebuilt face and gets its attributes there. The edges that only the cap
+has are the **gap-step** edges (§2.3's table) — the closing edge of an open fan (§6.2), one
 per gap on a multi-gap corner, and all `n` of them on a face-less wire star
 (§6.2.1). A gap edge has no incident original face to inherit from, so it takes
 a default per-edge block.
@@ -653,19 +724,19 @@ a default per-edge block.
 The discriminating A/B case (§9's customdata axis) bevels the two adjacent cube
 corners `0` and `1`, having tagged each cube edge with a distinct per-edge value
 and the shared edge `{0,1}` with a marker value. After the bevel, each of the
-three chamfer edges around a corner's cap carries the value of the rebuilt face it
-was minted in — that face's winding-outgoing edge at the corner. The shared edge
+three chamfer edges around a corner's cap carries the value it gets from the rebuilt face it is
+on: that of the face's winding-outgoing edge at the corner. The shared edge
 `{0,1}` is the winding-outgoing edge at corner `0` of exactly one of corner `0`'s
 three faces, and at corner `1` of exactly one of corner `1`'s, so `{0,1}`'s marker
 value appears on exactly **one chamfer edge per corner fill** (plus, of course, on
-the surviving re-pointed segment of `{0,1}` itself, §6.4.3). A default-fill
+the edge that replaces `{0,1}` itself, §6.4.3). A default-fill
 implementation instead leaves every chamfer edge at zero, which the
 layer-capturing canonical comparison flags as a per-edge divergence at
 otherwise-identical topology and position; an implementation that reads the
 *incoming* edge instead of the outgoing one leaves the values **rotated by one**
 around the cap, which the same comparison flags just as loudly. Copying each
-rebuilt face's winding-outgoing `v`-edge's block onto the chamfer edge that face
-mints is exactly what closes both gaps.
+rebuilt face's winding-outgoing `v`-edge's block onto that face's chamfer edge is
+exactly what closes both gaps.
 
 ### 6.5.3 Scope
 

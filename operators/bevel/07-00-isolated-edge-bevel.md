@@ -80,7 +80,7 @@ sharp crease along `E` with:
    item 3. After re-stitching, every original face survives.
 5. **The two original endpoints `a` and `b` are removed**, exactly as the
    beveled vertex was in §6.3 — after re-stitching, neither has any incident loop
-   and both are freed by the loose-vertex primitive (§5.1.1).
+   and both are killed (§5.1.1).
 
 The defining contrast with vertex bevel (§3.1): a vertex shed **one** ring vert
 per incident edge and (interior) **one** cap face; an edge sheds **two** strip

@@ -35,9 +35,8 @@ boundverts", and it is the sense that puts the patch's normal on the junction's
 outward axis. Each boundvert-to-boundvert patch edge therefore ends with radial
 count 2 (the patch on one side, the arriving strip face on the other) — the
 manifold condition. The patch edges are the **same**
-edges the arriving strips' near corners already created (each `B_(k-1)`–`B_k`
-segment is a strip edge of `g_k`), so the patch *adopts* them rather than minting
-duplicates, exactly the share-don't-duplicate discipline of §5.1.
+edges as the arriving strips' near sides (each `B_(k-1)`–`B_k` segment is a strip edge of
+`g_k`). The patch is built first (§6.3.1) and creates them, and the strips use them.
 
 **Count delta versus the isolated-edge case.** The isolated single edge (§7.4)
 created *no* fill face at either valence-3 terminal endpoint — the corner was

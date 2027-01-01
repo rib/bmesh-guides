@@ -15,23 +15,19 @@ sector contributes one flat "cut" face spanning its profile chain; the bottom
 ring of corner verts is closed off by one bottom face.
 
 **A note on what cutoff presupposes.** Everything below — the cut faces, the
-bottom face, the down-push — runs *after* the per-boundvert profile chains
-(§8.2.2) and the per-edge **multi-segment strips** (§8.3.0) already exist. The
+bottom face, the down-push — runs *after* the vertices of the per-boundvert profile
+chains (§8.2.2) exist, and *before* the per-edge **multi-segment strips** (§8.3.0). The
 cutoff fill mints no chain vert and no strip face of its own; it consumes the
-profile-chain verts as its cut faces' top edges and adopts the chain edges the
-strips already built. So the strip construction (§8.3.0) is a prerequisite of
-cutoff, not a part of it — and, crucially, it is the same strip-and-vmesh
-machinery the adjacency grid uses, which is why the default-profile cutoff is
+profile-chain verts as its cut faces' top edges and shares the chain edges with the
+strips, which are built after it (§6.3.1). So the profile chains (§8.2.2) must exist
+before cutoff. The adjacency grid uses the same chains, which is why the default-profile cutoff is
 **not** a self-contained [P]-only fill (§8.3.6).
 
 ## 8.3.0 The multi-segment strip along each beveled edge
 
-Before any corner can be filled, each beveled edge must shed its **multi-segment
-strip** — the `segments`-wide ribbon of faces running the length of the edge,
-the multi-segment generalisation of the single-segment strip quad (§7.1 item 2 /
-§7.6). This is the structure §8.3.2's cut faces adopt their top edges from, and
-§7.6 only ever built the `segments = 1` case (a single quad); the multi-segment
-strip is distilled here.
+Each beveled edge gets a **multi-segment strip**, the `segments`-wide run of faces along the
+edge. It is built after the corners at both ends are filled (§6.3.1). With one segment it is the
+single quad of §7.1 item 2 and §7.6. The strip shares its end edges with §8.3.2's cut faces.
 
 **The two endpoints each contribute a profile chain.** A beveled edge `E` runs
 between two endpoints, `p` and `q`. *Each* endpoint is a junction-or-terminal
