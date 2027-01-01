@@ -51,7 +51,7 @@ The operator's BMOP parameter surface:
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
 | `edges` | edge list | (required) | The **rungs** to cut. All of them must be named: the operator does not trace a ring from one of them. Neither the order of the list nor a repeated edge has any effect (§2.2). |
-| `cuts` | int | `1` | Number of new parallel rings to insert between the strip's two rim rings. `cuts = 1` (the core) inserts a single midpoint ring; `cuts = N` inserts `N` evenly-spaced rings (§6.1). |
+| `cuts` | int | `1` | Number of new parallel rings to insert between the strip's two rim rings. `cuts = 1` (the core) inserts a single midpoint ring; `cuts = N` inserts `N` evenly-spaced rings (§6.1). `cuts = 0` changes no element, but `faces.out` is filled as for any other value (§6.4). |
 | `interp_mode` | enum | `LINEAR` | How the new ring verts are positioned across the strip: `LINEAR` (straight chord), `PATH` (follow the strip's edge path), `SURFACE` (a smoothed surface estimate). The core uses `LINEAR`. Separate parity row (§6.2). |
 | `smooth` | float | `0.0` | Bulge factor applied to the inserted rings — pushes the new rings off the flat chord toward a rounded profile. At `0.0` (the core) the rings stay on the straight chord. Separate parity row (§6.2). |
 | `profile_shape` | enum | `SMOOTH` | The falloff curve shaping the per-level profile amplitude across the cut span (§6.3.2). Active whenever `profile_shape_factor ≠ 0` — independent of `smooth` (§6.3). |
@@ -205,10 +205,56 @@ closed fan of triangles whose spokes are all named, which has one rim.
 
 A pair is subdivided only if every vertex of A has a named edge to a vertex of B, and
 every vertex of B has one to a vertex of A. A vertex on both lists is still
-visited in A's list. As the far end of an edge it counts as B's only. All pairs are tested before the first cut. A pair that fails is skipped. If
-no pair is left, nothing changes and `faces.out` is empty. A strip that turns a corner
-is such a case: a quad whose two named sides meet has an outer corner with no named edge,
-so that corner's rim fails the test and no edge is cut, in the straight parts either.
+visited in A's list. As the far end of an edge it counts as B's only. All pairs are
+tested before the first cut. A pair that fails is skipped. If no pair is left, nothing
+changes and `faces.out` is empty.
+
+A strip that turns a corner is such a case: a quad whose two named sides meet has an outer
+corner with no named edge, so that corner's rim fails the test and no edge is cut, in the
+straight parts either.
+
+**What is cut in other shapes.** These follow from the rules above:
+
+| Named edges | Rims | Cut |
+|---|---|---|
+| The rungs of three single quads on one shared rung | None. Both rails branch at the shared rung, and every list is discarded there or has one vertex. | nothing |
+| The rungs of three longer strips on one shared rung | The pieces of the rails that the discovery keeps. They follow the storage order of the rim edges (below). | the rungs between two pieces that match |
+| The rungs of a strip, where only one rail has a branch vertex | The other rail is whole. The piece left of the branched one lacks some of its partners. | nothing |
+| The rungs of a band with a half twist | one | nothing, unless another strip is in the call, which is then cut alone |
+| The rungs of an annulus slit along one rung that ends at the inner rail | The inner rail is closed. The outer one is open and has a vertex on each side of the slit. | every rung, both of those at the shared inner vertex included |
+| The rungs of an open strip and one rail edge | The other rail is whole, and this one lacks a vertex or is in two parts. | nothing |
+| The rungs of a closed band and one rail edge | That rail is an open list of all its vertices. The other is closed. | every rung |
+| The rungs of an open strip and both rail edges of its last quad | Two, which end at the last rung but one. | every rung except the last |
+| The same with a quad in the middle | four | every rung. The strip on each side of the quad is a pair of its own. |
+| The rungs of two strips that cross at a quad | Four, each bent round a corner of that quad. | nothing |
+| The top and bottom edges of a cube | The four upright edges, in four pairs. | all eight named edges |
+
+A quad with every side named is a strip face with no rim edge. It gains the cut vertices of
+its sides as corners and stays one face, like the top of the cube.
+
+Three strips of two quads each on the rung `0`–`1` show the second row. The vertices of the
+first strip's first rail are `0`, `2`, `4`, those of the second strip's `0`, `6`, `8` and
+those of the third's `0`, `10`, `12`. Each vertex of the second rail has the next number.
+
+```text
+   faces created strip by strip, from the shared rung outward
+      kept lists    [8, 6]  [7, 9]  [12, 10]  [11, 13]
+      cut           6-7, 8-9, 10-11, 12-13
+
+   rim edges 4-2, 5-3, 8-6, 9-7 stored before all others
+      kept lists    [12, 10, 0, 6, 8]  [13, 11, 1, 7, 9]
+      cut           12-13, 10-11, 0-1, 6-7, 8-9
+```
+
+In the first order, the walks from the first strip's edges find two ways on at `0` and at
+`1`, and are discarded. Those from the next two strips start beside a vertex that is listed
+by then, and keep only what lies beyond it. In the second order, the first strip's walks
+have crossed `0-2` and `1-3` before they are discarded, so the next ones have a single way on
+and run through the branch.
+
+A strip face that lies partly on a piece is sliced too, if it is on an edge that is cut.
+In the first order that is the quad `(0, 6, 7, 1)`, whose rung `0-1` is not cut. It is
+sliced from its rim edge until fewer than five corners are left (§4.2).
 
 **The order with several pairs.** The pairs are subdivided one after another, in the
 order they were listed. Strips that share a rim make two pairs that share it, and the
@@ -749,8 +795,8 @@ the strip, `j = 1 .. N`), where does each level-`j` vert go?
   inserted rings are flat slices across the strip. This is the baseline
   the other two modes deviate from. PATH equals it only at `cuts = 1`, and only
   when both rim normals lie along the line between the rail centres (§6.2.4).
-  SURFACE equals it at `cuts = 1` with `smooth = 0`, and on a strip that does not
-  bend at any `smooth`. At `cuts ≥ 2` and `smooth = 0` both re-space the interior
+  SURFACE equals it at `cuts = 1` with `smooth = 0`, and at any `smooth` if the
+  tangent at each end points along the rung to the other end. At `cuts ≥ 2` and `smooth = 0` both re-space the interior
   verts by smoothstep.
 - **`PATH`** routes the inserted rings along the strip's **bent centre
   path**, rotating each ring's cross-section to follow the path's turning
@@ -812,11 +858,28 @@ short-sum cases below:
   no mesh edge joins those verts. A least-variance plane fit is a different
   vector on a non-planar ring. Call the results `normal_A` and `normal_B`.
 
+**Which verts count.** The centre and the normal of a rim use the verts of its kept list
+(§2.2), all of them and no others. The shape around the list makes no difference:
+
+- A piece that is left of a branched rail has the centre and normal of that piece. The verts
+  of the discarded lists do not count.
+- Where a closed rail has one edge named, its list is open but holds every vert. The closing
+  segment from the last vert to the first is then that named edge, so the centre and the
+  normal are those of the closed rail, up to rounding and the sign that the list's direction
+  gives the normal.
+- The outer rail of a slit annulus (§2.2) is open. Its closing segment crosses the slit.
+- A rail that two strips share is a rim of both pairs. Each pair has a centre path of its
+  own, with the shared rail's centre at one end. Two pairs that share no rim have the centres and
+  normals that each would have without the other, with the same rim as A.
+
+Rim verts never move, so a pair's centres do not depend on the pairs cut before it, except
+in the rounding that the order of a list decides.
+
 **The lists.** Every sum in this section follows its ring's list. The normal sums
 start with the pair (last, first), then take (first, second) and so on. The list's
 direction gives the normal its sign, and its first vert decides the rounding.
 
-1. The rim edges are the strip faces' edges that are not rungs. They are chained
+1. The rim edges are the sides of strip faces that are not named (§2.2). They are chained
    into lists by the discovery rule of [`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §3.2,
    with the earliest stored rim edge as the first seed. With exactly two rims,
    rail A is the ring that holds this edge. If a seed edge stores its ends as
@@ -1071,10 +1134,17 @@ the path with **minimum twist**:
   equivalent that yields the identical roll), not an arbitrary
   `from_rotation_arc(reference, dir[0])`.
 - **Propagate.** For each subsequent level `i`, let `θ` be the angle between
-  `dir[i−1]` and `dir[i]`. If `θ = 0`, copy `frame[i−1]` unchanged. Otherwise
-  rotate `frame[i−1]` by the axis-angle rotation about `cross(dir[i−1], dir[i])`
-  through `θ`, **pre-multiplied** onto the previous frame
-  (`frame[i] = Δ · frame[i−1]`), and renormalise. This is the standard
+  `dir[i−1]` and `dir[i]`. If `θ = 0`, copy `frame[i−1]`. For any other `θ`, however
+  small, rotate `frame[i−1]` about `cross(dir[i−1], dir[i])` through `θ`,
+  **pre-multiplied** onto the previous frame (`frame[i] = Δ · frame[i−1]`), and
+  renormalise. A skipped turn misplaces a vert by about `θ` times its distance from
+  the centre.
+
+  Compute `θ` as `2·asin(|dir[i] − dir[i−1]| / 2)` if the dot product is not negative,
+  and as `π − 2·asin(|dir[i] + dir[i−1]| / 2)` if it is. The arc cosine of a 32-bit dot
+  product is too coarse near zero.
+
+  This is the standard
   rotation-minimising-frame sweep: each step applies the smallest rotation
   that carries the previous direction onto the current one, accumulating no
   spurious roll beyond what the seed established.
@@ -1252,22 +1322,21 @@ centre spline, but only as the *reference point* the profile blends against
 
 **Step 1 — per-rim surface tangents.** Estimate a unit **surface tangent**
 at `v_A` and at `v_B` — the direction the surrounding surface leaves each
-rim vert, pointing across the strip toward the other rail. It is built from a
-specific per-face primitive accumulated over the rim vert's **rail edges**
-(the edges running *along* the strip — §2's rails — that meet `v_A`; not the
-rungs being cut).
+rim vert, pointing across the strip toward the other rail. It is
+built from one vector for each face on each **rim edge** at the vert (§2.2). A named edge is never a
+rim edge, even where it runs along a rail.
 
-*The per-face primitive.* For one rail edge and one face incident to it,
+*The per-face primitive.* For one rim edge and one face incident to it,
 compute the **in-face edge tangent**: the unit vector that lies in that
-face's plane, is perpendicular to the rail edge, and points *into* the face
+face's plane, is perpendicular to the rim edge, and points *into* the face
 interior. Concretely it is `normalize(face_normal × edge_vector)`, with the
 edge vector running from the edge's first vertex to its second in the face's
 loop-winding order. The code below reverses both the edge vector and the
 product, which gives the same vector:
 
 ```
-   fn face_edge_tangent(rail_edge, face) -> Vec3 {
-       let e = winding_ordered(rail_edge, face);   // v_first → v_second along the loop
+   fn face_edge_tangent(rim_edge, face) -> Vec3 {
+       let e = winding_ordered(rim_edge, face);   // v_first → v_second along the loop
        normalize( (e.v_first - e.v_second) × face.normal )
    }
 ```
@@ -1286,47 +1355,81 @@ side relies on the editor keeping them current. (A test harness that builds a
 mesh without a normals pass will see the degenerate, bow-free oracle and must
 trigger a normals update first to exercise the genuine `smooth > 0` bow.)
 
-*Accumulating across the rim vert's rail edges.* Sort each face incident to
-`v_A`'s rail edges into two buckets:
+*Which edges and faces count.* The tangents are computed for one pair of rims at a time. For
+a rim vert `v` of the pair, take every rim edge at `v` (§2.2), and every face on each of
+those edges. The edge can be one whose own list was discarded.
 
-- **inner** — faces that belong to the **subdivided band itself** (both their
-  relevant verts are rim verts of the two rails); and
-- **outer** — the **surrounding** faces, the ones *outside* the subdivided
-  band.
+- **A named rail edge does not count.** It is not a rim edge, so the faces on it add
+  nothing at either of its ends, whether they are strip faces or not. On a closed band with one rail
+  edge named, each end of that edge has a single rim edge left.
+- A face on two rim edges at `v` is added once for each.
 
-Sum the in-face edge tangents within each bucket into `t_inner` and
-`t_outer`. The final tangent is chosen by which buckets are populated:
+Each face is **inner** or **outer** for the pair. It is inner if both of these hold:
 
-- If there are **outer** faces (the usual interior-rim case), the tangent is
-  the **negated, normalised outer sum**: `tan = normalize(−t_outer)`. The
-  negation flips it from "pointing out of the strip into the surrounding
-  face" to "pointing across the strip toward the other rail", which is the
-  convention the handle needs. (When a rim vert sits *between two cut bands*
-  so its outer faces are themselves flagged for subdivision, the inner and
-  outer sums are each normalised and **blended**: `tan = normalize(
-  normalize(−t_outer) + normalize(t_inner) )` — a midway estimate so neither
-  neighbouring band dominates.)
-- If there are **no outer** faces (`v_A` is on the mesh **boundary**, so its
-  rail edges have only the inner band face), fall back to the **normalised
-  inner sum**: `tan = normalize(t_inner)`.
+- one of its sides joins two neighbours in the list of either rim. The last and first verts
+  of a closed rim are neighbours, those of an open one are not;
+- all its corners are on the two rims of the pair.
 
-The case split is total: both buckets can never be empty at once. A rim vert
-is, by definition, a vert of a rail edge bordering the subdivided band, so it
-always has at least that one inner band face — the inner bucket is therefore
-always populated, and the no-outer branch is the worst case rather than an
-unhandled fourth one.
+Every other face is outer. The test does not ask whether the face is a strip face:
 
-The result, `tan_A` at `v_A` and `tan_B` at `v_B`, is the local "off-the-rim,
-into the surface" direction — the analogue of the endpoint vertex normals the
-SUBDIVIDE_EDGES §9.1 arc reads, but computed from face tangents at the rim
-rather than stored vertex normals.
+| Face | For the pair |
+|---|---|
+| A strip face between the two rims | inner |
+| A cap, whose corners are all on one of the rims | inner |
+| A face beyond a rim with a corner on neither rim | outer |
+| A face of the next strip, on a rail that the two strips share | outer, and a strip face |
+| A strip face between the end of a piece and the branch vertex (§2.2), where the branch vertex is on neither list | outer, and a strip face |
 
-These tangents are computed **once, up front, for every rim vert**, before
-any geometry is modified — the placement reads them back from a cache. The
-reason is the same feedback hazard SUBDIVIDE_EDGES §9.1.1 calls out: once
-the band starts splitting, the faces around a rim vert change, so a tangent
-estimated mid-operation would read the half-built mesh. Snapshot the rim
-tangents first.
+*Summing.* Add the in-face edge tangents of the inner faces to `t_inner`, and those of the
+outer faces to `t_outer`. The first row that applies gives the tangent at `v`:
+
+| Faces found at `v` | `tan` |
+|---|---|
+| inner ones, and outer ones of which at least one is a strip face | `normalize( normalize(−t_outer) + normalize(t_inner) )` |
+| at least one outer face | `normalize(−t_outer)` |
+| inner ones only | `normalize(t_inner)` |
+
+`t_outer` holds all outer faces in the first row too, not the strip faces alone. The
+negation turns the outer sum from "out of the strip" to "across the strip toward the other
+rail". In the second row the inner faces have no effect.
+
+**A cap.** A band of four quads joins the square rails `(±1, ±1, 0)` and `(±1, ±1, 1)`, and
+a quad closes the lower one. At `(1, 1, 0)` the strip faces give `(0, 0, 1)` twice and the
+cap gives `(−1, 0, 0)` and `(0, −1, 0)`. All are inner, so the tangent is
+`(−1, −1, 2) / √6`. At `(1, 1, 1)` it is `(0, 0, −1)`. With `cuts = 1` and `smooth = 1` the
+vert on that rung goes to `(0.9344, 0.9344, 0.4705)`.
+
+If a rim edge also had a face with a corner off both rims, both ends of that edge would take
+the second row, and the cap would have no effect there. At the rim's other verts the cap
+still counts.
+
+**A shared rail.** Two bands join the square rails `(±1, ±1, 0)`, `(±2, ±2, 1)` and
+`(±1, ±1, 2)`. At `(2, 2, 1)`, for the lower pair:
+
+```text
+   inner, the lower band's faces     t_inner = (-1, -1, -2) / √2
+   outer, the upper band's faces     t_outer = (-1, -1,  2) / √2
+   tan = normalize( (1, 1, -2)/√6 + (-1, -1, -2)/√6 ) = (0, 0, -1)
+```
+
+For the upper pair the two bands change places, and the tangent at the same vert is
+`(0, 0, 1)`. A tangent is therefore stored for a vert and a pair, not for a vert alone. With
+`cuts = 1` and `smooth = 1` the vert on the rung from `(1, 1, 0)` goes to
+`(1.6136, 1.6136, 0.4489)`. The tangent at `(1, 1, 0)` is `(1, 1, 2)/√6`, from the lower
+band's faces alone.
+
+**A blend that cancels.** In the first row the two unit vectors are opposite if the outer
+strip face is on the same side of the rail as the inner face and in the same plane, and the
+rail is straight at the vert. This is usual beside a branch vertex on flat strips. The sum is
+then zero or rounding error, and rounding error has no meaningful direction. A test there
+needs strips or rails that bend at the vert. On a flat shared rail the two faces are on
+opposite sides, and the vectors add.
+
+*When the tangents are read.* Every pair's tangents are computed and stored before the first
+cut, so no pair reads faces that an earlier one has sliced.
+
+The result, `tan_A` at `v_A` and `tan_B` at `v_B`, is the analogue of the endpoint vertex
+normals that the SUBDIVIDE_EDGES §9.1 arc reads, but computed from face tangents at the rim.
 
 **Step 2 — the per-ring cubic.** Build a cubic Bézier from
 
@@ -1347,8 +1450,8 @@ interior `N` samples are the inserted verts' positions for this ring.
 §6.2.1.1 barrel — `k = 6`, radii `[1.0, 1.5, 1.7, 1.5, 1.0]`, subdividing the
 interior band between ring 1 and ring 2 — the rung at angle 0 has
 `v_A = (1.5, 0, 1.0)`, `v_B = (1.7, 0, 2.0)`. Its rims each carry one
-surrounding band (band 0 below rim A, band 2 above rim B). Accumulating the
-in-face edge tangents over each rim's two rail edges and negating gives
+surrounding band (band 0 below rim A, band 2 above rim B). Summing the
+in-face edge tangents of the outer faces on each rim vert's two rim edges, and negating, gives
 `tan_A ≈ (0.3511, 0, 0.9363)` and `tan_B ≈ (0.1483, 0, −0.9889)`. With
 `H ≈ 0.4199` (§6.2.1.1) and `smooth = 0.6`, the handles are
 `handle_A ≈ (1.5885, 0, 1.2359)` and `handle_B ≈ (1.7374, 0, 1.7508)`, and
@@ -1438,7 +1541,7 @@ above.
 |---|---|---|
 | `LINEAR` | straight chord of its rung at `t_j` | — (baseline) |
 | `PATH` | rim verts transported into each level's minimum-twist frame via the per-level reference-triangle map (§6.2.2 step 3), then blended | either reconciled rim normal is not along the line between the rail centres, *including* at `smooth = 0`; *and* for `cuts ≥ 2` the levels are not evenly spaced (smoothstep at `smooth = 0`) |
-| `SURFACE` | per-ring cubic meeting both rims tangentially | `smooth > 0` (off-chord bulge scales with `smooth`); *and* at any `smooth` for `cuts ≥ 2`, the interior verts re-space along the chord by smoothstep `B(t)=t²(3−2t)` — `cuts = 1` is the only case exact to LINEAR at `smooth = 0` (smoothstep fixes `t = 1/2`) |
+| `SURFACE` | per-ring cubic meeting both rims tangentially | `smooth > 0` (off-chord bulge scales with `smooth`); *and* for `cuts ≥ 2` the interior verts are not evenly spaced (smoothstep `B(t)=t²(3−2t)` at `smooth = 0`) — `cuts = 1` is the only case exact to LINEAR at `smooth = 0` (smoothstep fixes `t = 1/2`) |
 
 Degeneracy fallbacks (both modes):
 
@@ -1459,23 +1562,19 @@ Degeneracy fallbacks (both modes):
 
     At `cuts ≥ 2` PATH differs from LINEAR on every strip at `smooth = 0`, because
     the levels sit at the smoothstep fractions (§6.2.2 step 1).
-  - **SURFACE** stays on the chord *line* here at every `smooth`: its rim
-    surface tangents point *along the chord*, across the strip toward the
-    other rail (§6.2.3 step 1), so even at `smooth > 0` the handles extend
-    the control polygon *along* the chord line and the cubic never leaves
-    that line. But "on the chord line" is not the same as "== LINEAR": the
-    cubic's parameterization is smoothstep `B(t) = t²(3 − 2t)`, not the
-    uniform lerp (§6.2.3). So on a flat strip:
-    - **`cuts = 1`** is exactly LINEAR at every `smooth` — the lone sample
-      sits at the `t = 1/2` smoothstep fixed point, `B(1/2) = 1/2`, on the
-      chord midpoint.
-    - **`cuts ≥ 2`** stays *on the chord line* at every `smooth` but with the
-      interior verts re-spaced by smoothstep (bunched toward centre) — *near*
-      LINEAR, not exact. (On a *folded* strip SURFACE additionally bows
-      *off* the chord line, but only once `smooth > 0`.)
+  - **SURFACE** stays on the chord line at every `smooth` if the tangents at both ends of
+    each rung lie along it, as on a lone flat strip with rungs at right angles to straight
+    rails. With slanted rungs the cubic leaves the chord even on a flat strip. So where each
+    tangent points along the rung to the other end:
+    - **`cuts = 1`** is LINEAR at every `smooth`. The two handles have the same length,
+      so the sample at `t = 1/2` is the chord midpoint.
+    - **`cuts ≥ 2`** has its samples on the chord line, at the fraction
+      `B(t) + (9/8)·smooth·t·(1 − t)·(1 − 2t)` with `B(t) = t²(3 − 2t)`. At `smooth = 0`
+      that is smoothstep, bunched toward the centre. At `smooth = 8/9` it is `t`, as in
+      LINEAR.
 
-  (This is why a flat fixture makes a PATH/SURFACE test vacuous — pick a
-  folded strip; §7.)
+  A lone flat strip with rungs at right angles to straight rails therefore tests neither
+  mode's placement off the chord (§7).
 - **Degenerate rim ring.** A rim whose Newell sum has a length below `1e-10` takes
   the second sum of §6.2.1, which is at right angles to the ring's segments rather
   than along the centre line. If that sum is short too, the normal is
@@ -1679,6 +1778,9 @@ levels `i = 1 .. cuts` are re-scaled.
   them toward) the centre of the band — the silhouette-rounding the profile
   is for.
 
+  With several pairs, the centres and the reference points below are those of the vert's
+  own pair (§6.2.1).
+
   Let `placed_co` be the vert's position from the mode's own placement (the
   §6.2.3 cubic sample for SURFACE, or the straight rung-chord point for
   LINEAR), and let `ref_co[i]` be the level-`i` reference point on the
@@ -1855,6 +1957,11 @@ were there.
 A strip face that was not sliced is listed too, for instance one with no rim edge, or one
 between two rims whose pair was skipped. If no pair was subdivided, the list is empty.
 
+**`cuts = 0`.** No element is made, moved or reordered, in any mode. A pair that passes the
+test of §2.2 still counts as subdivided, so the list then holds every strip face of the
+call. On an open strip of three quads it is the three quads. If no pair passes, or no edge is
+named, the list is empty.
+
 ---
 
 ## 7. Equivalence and testing
@@ -1906,6 +2013,17 @@ Strong A/B cases to cover (building on the fixtures in
 - **Two separate strips, and two strips that share a rail.** Pins the pairs of §2.2. With
   two strips, BMesh can give up to four results.
 
+- **Rims that are not the two rails of one strip.** The rows of the second table of §2.2.
+  Run those that are cut in every mode, and compare positions and `faces.out` as well as slots. Under SURFACE
+  at `smooth > 0`, cover a rail that two strips share, a piece beside a branch vertex, and a
+  cap. Each has a row of its own in the face table of §6.2.3. The first two then take the
+  blend, and the cap adds to the inner sum. A named rail edge has an effect only where the
+  faces on it have another tangent than those on the next rim edge: faces beyond the rail, or
+  a band that flares. Bend the strips, so that no blend cancels.
+
+- **`cuts = 0`.** On a strip whose pair is joined and on one whose pair is not. The mesh is
+  the same and `faces.out` differs (§6.4).
+
 - **`interp_mode = PATH` / `SURFACE` on a non-planar strip.** Both modes
   are positions-only and must be pinned *position-sensitively* against the
   BMesh oracle. Crucially, the two modes diverge from LINEAR under
@@ -1925,14 +2043,12 @@ Strong A/B cases to cover (building on the fixtures in
     the short-sum rules, give each rail a Newell sum well above `1e-10`, so not a
     straight rail; §6.2.1's short sums need fixtures of their own.
   - **SURFACE** diverges *off the chord* only for `smooth > 0` (§6.2.3),
-    and only when the rim verts have **off-chord surrounding-surface
-    tangents** — i.e. faces *outside* the subdivided strip whose tangent
-    leans off the rung chord. (Its `smooth = 0` `cuts ≥ 2` smoothstep
+    and only when a rim vert's tangent is not along its rung. (Its `smooth = 0` `cuts ≥ 2` smoothstep
     re-spacing stays *on* the chord line and is the separate, in-line
     deviation noted above.)
-    Subdividing a band with no neighbouring faces (e.g. a lone strip, or a
-    closed band whose every vert is a rim vert) leaves the tangents
-    chord-aligned and is vacuous; subdividing an **interior band of a
+    A lone strip of rectangles has tangents along the rungs, and is vacuous. Slanted
+    rungs, twisted quads, a cap or a neighbouring band can turn a tangent off its rung;
+    subdividing an **interior band of a
     curved (bulging) tube** gives the rims neighbouring bands whose tangents
     lean radially off the chord, bowing the per-ring cubic. Sample the bow
     **off-centre** (`cuts ≥ 2`): a lone `cuts = 1` mid-ring's `t = 1/2`
