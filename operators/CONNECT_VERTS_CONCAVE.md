@@ -80,18 +80,24 @@ The operator emits two output buffers:
 
 - `edges.out` — the new diagonals (§4.1) that the merge-back keeps. Each new
   diagonal is flagged when the merge sweep visits it (§4.3), and one that is merged
-  across is deleted, so it is not in the slot. An edge that already had a face can
+  across is deleted, so it is not in the buffer. An edge that already had a face can
   also divide two pieces. It is not a new diagonal, so it is not flagged.
 - `faces.out` — the triangles of each cut face and the pieces merged from them, as
-  far as they are still in the mesh at the end. These are not in the slot:
+  far as they are still in the mesh at the end. These are not in the buffer:
   - an input face that was not cut;
   - a triangle or a piece that a merge joined into a larger piece;
   - a triangle deleted as a double (§4.4), and the older face it doubled;
   - an older face that doubles a merged piece (§4.3).
 
-  An older face is in the slot only if an earlier cut of the same call made it.
+  An older face is in the buffer only if an earlier cut of the same call made it.
 
-If no input face is cut, both slots are empty.
+Each buffer lists its elements once, in the order the mesh stores them and not in the order
+they were made. An element that took a free slot comes at the place of that slot. For
+example, if the first new diagonal takes a free slot after the one that the second takes,
+`edges.out` has the second one first. An input face that survives as one of its pieces keeps
+its own place.
+
+If no input face is cut, both buffers are empty.
 
 The input face itself often does not survive. The triangulation keeps it as one of the
 triangles (§4.1). A merge deletes both faces it joins and builds a new one, so the
@@ -99,12 +105,8 @@ input face goes if its triangle is merged. It also goes if its triangle is a dou
 (§4.4).
 
 The flags last for the whole call, over all input faces. An element that an earlier face
-flagged stays in the slot if a later face of the call uses it again (§4.3 has an
+flagged stays in the buffer if a later face of the call uses it again (§4.3 has an
 example).
-
-For A/B comparison both buffers are **sets** ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md));
-the canonical topology comparison ignores them and compares the resulting mesh
-(§6).
 
 ---
 
@@ -496,7 +498,7 @@ The composed face join ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE
 builds one new face over the two pieces and deletes the diagonal `e` with them. That face is
 flagged into `faces.out`. The diagonal `e` is now gone from the live mesh, so —
 whether or not its flag bit was set as the sweep reached it (§4.1) — it is not a
-*surviving* divider and does not appear among the slot's live members.
+*surviving* divider and does not appear among the buffer's live members.
 
 **A merged piece over an existing face.** If a face already has the merged piece's
 edges, it is the piece's double ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.2). The
@@ -510,7 +512,7 @@ the merged rectangle and the triangle. `{0, 3}` had a face, so `edges.out` is em
 The same happens when one call cuts two equal concave faces. With that pentagon twice
 in `faces`, the second one's rectangle has the first one's as its double and both stay.
 Its triangle on `{0, 3}` duplicates the first one's and is killed (§4.4). The result is
-two rectangles and one triangle. The slots have what either face flagged:
+two rectangles and one triangle. The buffers have what either face flagged:
 
 - `edges.out` is `{0, 3}`. The first face flagged it. For the second face it is a reused
   edge, and the flag stays.
@@ -635,9 +637,6 @@ Two connect-verts-concave implementations are compatible if, for every input
 face set and input mesh, the post-operator meshes are **isomorphic per
 [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
 
-- **`edges.out` / `faces.out` enumeration order** — both are sets; the canonical
-  comparison ignores them and compares the resulting mesh topology.
-
 - **The exact cut set.** Because the operator *chooses* its diagonals, two
   implementations only agree if they reproduce the same three decisions: the
   **triangulation** (which diagonals the beautify triangulator emits —
@@ -658,6 +657,11 @@ face set and input mesh, the post-operator meshes are **isomorphic per
   [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9). Pinning
   this requires per-face / per-loop customdata on the source faces and matching
   the triangulation + merge order between implementations.
+
+**The output buffers.** The mesh comparison does not look at `edges.out` and `faces.out`, so a
+test has to read them separately. Their order is part of the result (§1). Compare each as a
+list of places in storage, on a mesh whose free slots make that order differ from the order
+of making.
 
 Because the surviving cut count is geometry-dependent, the A/B harness runs the
 BMesh operator as the oracle on both sides rather than asserting hand-computed

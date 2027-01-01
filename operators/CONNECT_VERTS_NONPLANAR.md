@@ -91,9 +91,9 @@ The operator emits two output buffers:
   face that is split several times by the recursion appears once (re-flagging is
   idempotent) and every leaf piece is present.
 
-For A/B comparison both buffers are **sets** ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md));
-the canonical topology comparison ignores them and compares the resulting mesh
-(§6).
+Each buffer lists its elements once, in the order the mesh stores them and not in the order of
+the cuts. An element that took a free slot comes at the place of that slot. An input face that
+survives as one of its pieces keeps its own place. If nothing is cut, both buffers are empty.
 
 ---
 
@@ -533,9 +533,6 @@ Two connect-verts-nonplanar implementations are compatible if, for every input
 face set, `angle_limit`, and input mesh, the post-operator meshes are
 **isomorphic per [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
 
-- **`edges.out` / `faces.out` enumeration order** — both are sets; the canonical
-  comparison ignores them and compares the resulting mesh topology.
-
 - **The exact cut set.** Because the operator *chooses* its diagonals, two
   implementations only agree if they reproduce the same decisions: the
   **per-half Newell normal** and **planar-error** computations (§3.1), the
@@ -552,6 +549,11 @@ face set, `angle_limit`, and input mesh, the post-operator meshes are
 - **Sub-piece customdata identity.** Each split inherits per-face / per-loop
   customdata from the parent via SFME (§4). Pinning this requires per-face /
   per-loop customdata on the source faces and matching the cut order.
+
+**The output buffers.** The mesh comparison does not look at `edges.out` and `faces.out`, so a
+test has to read them separately. Their order is part of the result (§1). Compare each as a
+list of places in storage, on a mesh whose free slots make that order differ from the order
+of the cuts.
 
 Because the surviving cut count is geometry- and tolerance-dependent, the A/B
 harness runs the BMesh operator as the oracle on both sides rather than
