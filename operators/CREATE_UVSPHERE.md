@@ -1,36 +1,20 @@
 # Create UV-Sphere
 
-This document describes the **create-uvsphere** operation: BMesh's primitive
-constructor that lays down a **longitude/latitude sphere** — a stack of constant-
-latitude rings, each carrying the same number of evenly spaced vertices, joined
-into quad bands between adjacent rings and closed off by a **triangle fan at each
-pole**. It is the round, *closed* member of the constructive family whose
-single-ring member is [`CREATE_CIRCLE.md`](CREATE_CIRCLE.md) and whose two-ring
-member is [`CREATE_CONE.md`](CREATE_CONE.md): where create-cone lays exactly two
-latitude rings joined by one wall, create-uvsphere lays a whole **stack** of
-latitude rings — `v_segments − 1` of them between the two poles — joined by a
-wall of quad bands, with the topmost and bottommost rings shrinking to a single
-**pole apex** apiece (the sphere's two triangle-fan caps).
+**Create-uvsphere** makes a longitude/latitude sphere: a stack of rings, quads between the
+rings, and a fan of triangles around each pole. It is the round member of the family of
+[`CREATE_CIRCLE.md`](CREATE_CIRCLE.md) and [`CREATE_CONE.md`](CREATE_CONE.md).
 
-Create-uvsphere is **purely constructive**. It reads no existing geometry, has no
-preconditions on the mesh it is invoked on, performs no walk on prior elements,
-and never fails on valid input. As with the other primitive constructors it
-**appends** the new geometry to whatever the mesh already holds (it does not clear
-the mesh first), and never merges into existing vertices — the same
-no-de-duplication discipline as [`CREATE_CIRCLE.md`](CREATE_CIRCLE.md) intro and
-[`CREATE_VERT.md`](CREATE_VERT.md) §4. (Its *internal* construction does use a
-vertex-merge pass, but only over the vertices it created itself, §3.)
+The operator only adds to the mesh. It reads no element that was there before, and does not
+merge with any. BMesh builds the sphere in four passes:
 
-Read [`CREATE_CONE.md`](CREATE_CONE.md) first: create-uvsphere reuses the
-latitude-ring idea almost verbatim — the same `(+sin, +cos)` clockwise-from-`+z`
-longitude convention (§2.1), the same per-vertex `matrix` transform, the same
-outward winding discipline, and the same pole-apex collapse that turns a band of
-quads into a fan of triangles. This document focuses on what create-uvsphere
-*adds*: the **stack** of many rings (not just two), the **two** pole fans (one at
-each end, where create-cone collapses an end only when its radius is `0`), the
-two-axis `u_segments × v_segments` parametrisation, the **clamp-to-minimum** of
-the segment counts (a genuine divergence from create-cone's `segments = 0` no-op,
-§1, §7), and the equirectangular `calc_uvs` unwrap (§4).
+1. It makes one meridian, from pole to pole (§2.2).
+2. It extrudes the meridian and turns the copy, once for each column (§2.2).
+3. It merges the vertices that end up in one place, which closes the seam and the poles (§3.1).
+4. It writes the UVs (§4) and applies the matrix (§2.3).
+
+An implementation may build the same elements another way. The order in storage, the slots left
+free, and the results at low counts and unusual radii all follow from these passes (§7, §8.2),
+so composing the extrude, the turn and the merge is the simplest way to get them all.
 
 ---
 
@@ -38,141 +22,143 @@ the segment counts (a genuine divergence from create-cone's `segments = 0` no-op
 
 | Parameter | Type | Meaning |
 |---|---|---|
-| `u_segments` | int | The **number of longitude segments** — the count of vertices in each constant-latitude ring, equivalently the number of meridian "columns" sweeping around the pole axis. **Clamped to a minimum of `1`**: a `u_segments` of `0` (or negative) is treated as `1`, *not* as a no-op (§7). This is a deliberate divergence from create-cone, whose `segments = 0` builds nothing. Values of `1` or `2` are accepted but produce degenerate output (§7). The well-formed minimum is `3`. |
-| `v_segments` | int | The **number of latitude segments** — the count of bands stacked along a meridian from the north pole to the south pole. The meridian carries `v_segments + 1` vertices (north pole, `v_segments − 1` interior ring vertices, south pole), so there are `v_segments − 1` interior latitude rings. **Clamped to a minimum of `1`** exactly as `u_segments` is. The well-formed minimum is `2` (one interior ring at the equator — a bicone of two pole fans, §7). |
-| `radius` | float | The **sphere radius** — every generated vertex lands at distance `radius` from the local origin (before `matrix`). A `radius` of `0` collapses the whole sphere to the origin without de-duplicating the lattice (§7), the same way create-circle's `radius = 0` collapses its ring. (Blender's *editor* historically labels this property "Diameter"/"Size", but the kernel slot is `radius` and places vertices at distance `radius`; document and pin the radius semantics.) |
-| `matrix` | 4×4 matrix | An affine transform applied to **every** generated vertex after the sphere is built and merged (§2.3). The identity matrix leaves the sphere centred on the origin with its pole axis along `z`. Unlike create-cone — which transforms each vertex *at creation* — create-uvsphere applies `matrix` in one final pass over all of its vertices (§3, §5); the observable result is identical (every vertex at its transformed local position). |
-| `calc_uvs` | bool | When set **and** the mesh carries an active per-loop 2-component float (UV) customdata layer, populate that layer with a default **equirectangular** unwrap (§4): longitude → `u`, latitude → `v`. When unset, or when no such layer exists, no UVs are written (the flag never creates a layer). |
+| `u_segments` | int | The number of columns around the axis, which is the number of vertices in a ring. A value below 1 is taken as 1. A closed sphere needs at least 3. |
+| `v_segments` | int | The number of bands from pole to pole. There are `v_segments − 1` rings between the poles. A value below 1 is taken as 1. A closed sphere needs at least 2. |
+| `radius` | float | The distance of every vertex from the origin, before `matrix`. Zero leaves one vertex, and a negative radius leaves the seam and the poles open (§7). Blender's editor calls the property "Diameter" or "Size", but it is a radius. |
+| `matrix` | 4×4 matrix | Applied to every vertex at the end (§2.3). |
+| `calc_uvs` | bool | Write UVs to the active per-loop layer of two floats (§4). Without such a layer the flag does nothing. |
 
-The operator emits one output slot:
+Create-cone with a count of 0 makes nothing. Create-uvsphere with a count of 0 or less makes
+what it makes at 1, as create-grid does.
 
 | Output slot | Type | Meaning |
 |---|---|---|
-| `verts.out` | a vertex element buffer | **Every** surviving vertex the operator created — the `u_segments · (v_segments − 1)` interior ring vertices plus the two pole vertices (§6). The created edges and faces are not surfaced; a caller iterates the verts' incidence for them. The **slot order is not a clean semantic contract**: the sphere is built by sweeping and then merging coincident vertices, and the merge recycles storage slots into a deterministic-but-fragile permutation. Pin the survivor *set* (count, positions, exactly-two poles), not the slot order (§8.2). |
+| `verts.out` | vertices | Every vertex that the operator made and the merge left, in storage order (§8.2). The edges and faces are not returned. |
 
-Like the other primitive constructors, create-uvsphere carries the framework's
-"calculate normals" and "flush selection" run flags; neither is part of the
-topological contract (the same boundary distinction drawn for create-circle,
-[`CREATE_CIRCLE.md`](CREATE_CIRCLE.md) §1).
+The operator asks for normals to be recomputed and the selection to be flushed when it ends, as
+create-circle does ([`CREATE_CIRCLE.md`](CREATE_CIRCLE.md) §1).
 
 ---
 
 ## 2. Vertex layout
 
-### 2.1 The latitude/longitude lattice
+### 2.1 The lattice
 
-Let `u = u_segments` (after the §1 clamp) and `v = v_segments` (after the clamp).
-The sphere's vertices form a lattice indexed by a **latitude index** `a`
-(for `0 ≤ a ≤ v`, counted from the north pole) and a **longitude index** `j`
-(for `0 ≤ j < u`, counted clockwise around the pole axis from `+z`).
-
-The latitude angle is `φ_a = π · a / v` measured down from the `+z` axis, and the
-longitude angle is `θ_j = 2π · j / u`. The lattice point is:
+Let `u` and `v` be the two counts after §1, and `r` the radius. Name the vertices by latitude `a`,
+from 0 at the north pole to `v` at the south pole, and by longitude `j`, from 0 to `u − 1`:
 
 ```
-P(a, j) = ( radius · sin(φ_a) · sin(θ_j),
-            radius · sin(φ_a) · cos(θ_j),
-            radius · cos(φ_a) )
+φ_a = π · a / v          θ_j = 2π · j / u
+
+P(a, j) = ( r · sin φ_a · sin θ_j,
+            r · sin φ_a · cos θ_j,
+            r · cos φ_a )
 ```
 
-- At `a = 0` the latitude radius `sin(φ_0) = 0`, so **all** `j` collapse to the
-  single **north pole** at `(0, 0, +radius)`.
-- At `a = v` the latitude radius `sin(φ_v) = sin(π) = 0`, so all `j` collapse to
-  the single **south pole** at `(0, 0, −radius)`.
-- For each interior `a` (with `1 ≤ a ≤ v − 1`) the `u` points trace a
-  constant-latitude ring of radius `radius · sin(φ_a)` at height
-  `radius · cos(φ_a)`, evenly spaced and wound **clockwise** as seen from `+z`
-  (longitude `0` on the `+y` axis, `j` increasing → clockwise).
+- `P(0, j)` is the north pole `(0, 0, r)` for every `j`, and `P(v, j)` the south pole
+  `(0, 0, −r)`.
+- For `a` from 1 to `v − 1`, the `u` points form a ring of radius `r · sin φ_a`. It starts on the
+  `+y` axis and runs clockwise seen from `+z`, like the rings of create-cone
+  ([`CREATE_CONE.md`](CREATE_CONE.md) §2.1). Create-circle runs the other way.
 
-> **Same longitude convention as create-cone.** The `(+sin θ, +cos θ)`
-> assignment for the `x`/`y` components is exactly create-cone's clockwise-from-
-> `+z` ring (CREATE_CONE.md §2.1), the *opposite* of create-circle's
-> counter-clockwise `(−sin, +cos)` ring. An implementation must match the sign so
-> the bands and pole fans end up wound to face **outward** (§3). The latitude
-> term `cos(φ_a)` runs from `+radius` (north) through `0` (equator, when `v` is
-> even) down to `−radius` (south), so the rings shrink toward each pole exactly as
-> `sin(φ_a)` does.
-
-Both angle schedules are taken from **exact fractions** (`a / v` of a half-turn
-for latitude, `j / u` of a full turn for longitude) so the cardinal vertices land
-on the axes exactly — the same numerical nicety as create-circle §2.1 and
-create-cone §2.1.
+With `u = 6` and `v = 3` there are two rings of the same radius. Each pole has six edges, one to
+every vertex of its ring, and each ring closes from longitude 5 back to 0:
 
 ```
-              north pole  P(0,*) = (0,0,+r)
-                   ●
-              ╱   ╱│╲   ╲          interior rings a = 1 … v−1,
-         ●──●──●──●──●──●          each u vertices wound clockwise
-         │  │  │  │  │  │          from +z; rings shrink toward
-         ●──●──●──●──●──●          each pole as sin(φ_a)
-              ╲   ╲│╱   ╱
-                   ●
-              south pole  P(v,*) = (0,0,−r)
+ a = 0                        N                     6 edges from N, one to each
+             ┌─────┬─────┬────┴┬─────┬─────┐        vertex of ring 1
+             │     │     │     │     │     │
+ a = 1   ┌──1,0───1,1───1,2───1,3───1,4───1,5──┐    6 ring edges, with the one
+         └─────────────────────────────────────┘    from 1,5 back to 1,0
+             │     │     │     │     │     │        6 edges between the rings
+ a = 2   ┌──2,0───2,1───2,2───2,3───2,4───2,5──┐    6 ring edges, with the one
+         └─────────────────────────────────────┘    from 2,5 back to 2,0
+             │     │     │     │     │     │
+             └─────┴─────┴────┬┴─────┴─────┘        6 edges to S
+ a = 3                        S
 ```
 
-### 2.2 How BMesh actually places them (sweep order)
+That makes `2 · 6 + 2 = 14` vertices and `6 + 6 + 6 + 6 + 6 = 30` edges. The six columns have
+six quads between the rings and six triangles at each pole.
 
-The closed form of §2.1 is the *result*; the reference operator reaches it by a
-**sweep**, which is worth understanding because it explains the internal merge
-(§3) and the `verts.out` slot order (§8.2):
+### 2.2 The sweep
 
-1. **One meridian arc first.** Create the `v + 1` vertices of a single half-
-   meridian in the `x = 0` plane: vertex `a` at `(0, radius · sin(φ_a),
-   radius · cos(φ_a))`, for `a = 0 … v`. This is the `θ_0 = 0` column of the
-   lattice — the north pole, the `+y`-side interior ring vertices, and the south
-   pole. Adjacent arc vertices are joined by an edge, giving a `v`-edge meridian
-   from pole to pole.
+All arithmetic here and in §3.1 is `f32`, without fused multiply-add, unless stated. It decides
+which of two vertices in one place survives the merge (§3.1), so use the same operations to get
+the same vertex.
 
-2. **Extrude-and-rotate around the axis, `u` times.** Repeatedly extrude the
-   current meridian edge strip into a fresh parallel copy and rotate that copy by
-   `−2π / u` about the `+z` axis (a **negative** angle — clockwise from `+z` — so
-   the swept faces face outward). The first step extrudes the original arc; each
-   later step extrudes the previous copy. After `u` steps the sweep has turned a
-   full `−2π`, so the last copy lands back on the original arc.
+**The first meridian.** Go through `a` from 0 to `v`:
 
-3. **Merge coincident vertices (§3).** Both poles have been duplicated once per
-   sweep step (every arc carries its own north/south pole vertex on the axis), and
-   the last copy coincides with the original arc. A vertex-merge pass with a small
-   distance threshold fuses all the north-pole duplicates into one, all the
-   south-pole duplicates into one, and the closing seam back onto the first
-   meridian — yielding the clean lattice of §2.1.
+1. Make the vertex `P(a, 0)` at `(0, r · sin φ_a, r · cos φ_a)`.
+2. If `a > 0`, make the edge from `P(a − 1, 0)` to `P(a, 0)`, with its ends stored in that order.
 
-An implementation is free to skip the sweep entirely and **mint the lattice
-directly** — create the two poles once and the `u · (v − 1)` interior vertices
-from the closed form of §2.1, then wire the faces of §3 — as long as the
-resulting topology, positions, and winding match (§6, §8). The direct build is
-the natural choice; the sweep is only BMesh's route to the same mesh, and the one
-place its `verts.out` slot order comes from (§8.2).
+Take the sine and cosine of `φ_a` from an angle of at most 45 degrees, so that equal latitudes on
+both sides of the equator get equal values and the poles are exactly on the axis:
+
+| Latitude | Angle `x`, as `2π` times the fraction | `sin φ_a` | `cos φ_a` |
+|---|---|---|---|
+| `4a < v` | `2a / 4v` | `sin x` | `cos x` |
+| `v ≤ 4a < 3v` | `(v − 2a) / 4v` | `cos x` | `sin x` |
+| `3v ≤ 4a` | `2(v − a) / 4v` | `sin x` | `−cos x` |
+
+**The steps.** Do this `u` times. The first step works on the first meridian, and each later one
+on the copy that the step before it made:
+
+1. Copy the `v + 1` vertices of the meridian, in the order of their slots.
+2. Copy its `v` edges, in the order of their slots. A copy joins the copies of the two ends, in
+   the stored order of the original.
+3. Make a wall for each edge. In step `s`, counted from 0, the wall of band `a` is the quad
+
+   ```
+   ( P(a+1, s),  P(a, s),  P(a, s+1),  P(a+1, s+1) )
+   ```
+
+   with its first corner first. It uses the edge, its copy, and the two edges that lead from the
+   ends to their copies. If these are missing, make `P(a+1, s+1)–P(a+1, s)` first, and then
+   `P(a, s)–P(a, s+1)`, each with its ends stored in the order written here. They become edges of
+   the rings.
+4. Turn the copied vertices about the axis by `−2π / u`.
+
+This is an edge-only extrude ([`EXTRUDE.md`](EXTRUDE.md) §10) followed by a rotate
+([`ROTATE.md`](ROTATE.md)). The order in which step 3 takes the bands is called the **wall order**
+of the step. It is not fixed, because BMesh takes it from a hash table of pointers
+([`EXTRUDE.md`](EXTRUDE.md) §4.5). It can differ from one step to the next. An implementation may
+choose any.
+
+**The turn.** Compute the angle `−2π / u` in `f64` and round it to `f32`. Let `s` and `c` be its
+sine and cosine, and `south` the `z` of the first meridian's south pole. Then:
+
+```
+k    = (1 − c) + c
+lift = k · (−south) + south
+
+x' = (x · c − y · s) + 0
+y' = (x · s + y · c) + 0
+z' = k · z + lift
+```
+
+`k` is 1 up to rounding. It is not exactly 1 at `u = 3` and `u = 4`, and there the copies of the
+north pole move along the axis by about 1e-7 of the radius in a step. Each step works on the
+rounded result of the one before, so errors add up. Computed in this way for radius 1 and up to
+20,000 columns, the last copy of a vertex is less than `1.4e-7 · u` from the first.
+
+After `u` steps the last copy, `P(a, u)`, lies on the first meridian. There are `(u + 1)(v + 1)`
+vertices, `v(u + 1) + u(v + 1)` edges and `u · v` quads, and every quad at a pole has two corners
+in one place.
 
 ### 2.3 Transform
 
-After the lattice is built and merged, the 4×4 `matrix` is applied to **every**
-surviving vertex as a point (implied homogeneous `w = 1`, translation column
-active). With the identity matrix the sphere is centred on the origin with its
-pole axis along `z`. Any affine map (including non-uniform scale, shear, and
-mirror) is honoured exactly; `radius` scales the local shape and `matrix` scales/
-orients it again, so the final extent is the product of the two. Unlike create-
-cone's transform-at-creation, create-uvsphere transforms in a single final pass
-(§3, §5) — but the observable result is identical, so the position comparison
-pins it the same way.
-
-> **The transform runs *after* `calc_uvs`.** The UV unwrap (§4) is computed from
-> the **local** (pre-`matrix`) sphere positions, then the matrix is applied. A
-> mirror or rotation in `matrix` therefore moves the geometry but leaves the UV
-> layout untouched — the unwrap is anchored to the canonical sphere, not the
-> transformed one.
+`matrix` is applied to every remaining vertex as a point, after the merge and after the UVs. It
+therefore changes neither the merge nor the UVs, whatever it scales or mirrors.
 
 ---
 
 ## 3. Edge and face construction
 
-The sweep of §2.2 wires the faces as it goes; the equivalent direct build wires
-them from the lattice. Either way the final face set is the same and is most
-cleanly described from the lattice (§2.1). Index longitudes modulo `u`, so
-`j + 1` wraps from `u − 1` back to `0` (the seam is closed automatically).
+On a closed sphere the merge turns the walls of §2.2 into the faces below. Longitudes count
+modulo `u`, so the last column ends on longitude 0.
 
-**Interior quad bands.** Between two adjacent interior rings `a` and `a + 1`
-(with `1 ≤ a` and `a + 1 ≤ v − 1`), each longitude `j` contributes one **quad**:
+**Quads between the rings.** For each `a` from 1 to `v − 2` and each `j`:
 
 [![Before follows P(2,0) → P(1,0) → P(1,1) → P(2,1) → P(2,0). After also follows P(3,0) → P(2,0) → P(2,1) → P(3,1) → P(3,0).](../assets/illustrations/create-uvsphere-bands-light.webp)](../assets/illustrations/create-uvsphere-bands-light.webp)
 
@@ -193,17 +179,11 @@ band quad:  ( P(a+1, j),  P(a, j),  P(a, j+1),  P(a+1, j+1) )
 
 </details>
 
-— lower-left, upper-left, upper-right, lower-right, where "upper" is toward the
-north pole (smaller `a`) and "right" is the clockwise-next longitude (`j + 1`).
-This is exactly create-cone's outward side-quad order (CREATE_CONE.md §3) with
-"bottom/top ring" replaced by "lower/upper latitude ring". There are `v − 2`
-such bands (between the `v − 1` interior rings), each of `u` quads, so
-`u · (v − 2)` quads. Adjacent bands share their latitude-ring edges, and the
-`j`/`j + 1` wrap shares the seam edge, so the quad wall is a watertight tube of
-rings.
+The corners are lower-left, upper-left, upper-right and lower-right. "Upper" is towards the north
+pole and "right" is the next longitude, `j + 1`. There are `v − 2` bands of `u` quads. They face
+outward, and each shares its two ring edges with the bands above and below it.
 
-**Pole triangle fans.** The topmost and bottommost rings are joined to their
-poles by triangle fans — the pole is the apex, the ring is the fan's rim:
+**Triangles at the poles.** A wall at a pole loses the edge between its two pole corners:
 
 [![Both panels follow P(2,0) → P(1,0) → P(1,1) → P(2,1) → P(2,0). After adds north_pole → P(1,1) → P(1,0) → north_pole and south_pole → P(2,0) → P(2,1) → south_pole.](../assets/illustrations/create-uvsphere-caps-light.webp)](../assets/illustrations/create-uvsphere-caps-light.webp)
 
@@ -227,377 +207,387 @@ south cap triangle (apex = south pole, rim = ring a = v−1):
 
 </details>
 
-The two fans are wound in **opposite** rim orders (north `j+1 → j`, south
-`j → j+1`) precisely so both face **outward**: the north cap's normal points
-toward `+z`, the south cap's toward `−z`. Each rim order is also the one that
-makes the fan's shared latitude-ring edges run *opposite* to the adjacent quad
-band's traversal of the same edges, which is what keeps the manifold winding
-consistent. Each fan is `u` triangles sharing its pole apex, so `2u` triangles in
-all.
+The north and south triangles are wound in opposite directions along their rims, so both face
+outward. The first corner in storage is not the pole. A merged wall keeps the first corner of §2.2
+that is left:
 
-This is the structural difference from create-cone: where a cone collapses an end
-to a pole **only when that end's radius is `0`** (its zero-radius apex collapse,
-CREATE_CONE.md §2.3), the sphere collapses **both** ends unconditionally — the
-top and bottom latitude rings *are* the poles (their `sin(φ)` is `0`), so the
-band that would join them to the next ring is a triangle fan rather than a quad
-band, on every sphere.
+| Band | Corners as stored |
+|---|---|
+| 0 (north) | `P(1, j), N, P(1, j+1)` |
+| 1 to `v − 2` | `P(a+1, j), P(a, j), P(a, j+1), P(a+1, j+1)` |
+| `v − 1` (south) | `S, P(v−1, j), P(v−1, j+1)` |
 
-> **The internal merge is over own vertices only.** When built by the sweep
-> (§2.2), the pole fans and the closing seam are realised by the vertex-merge
-> pass fusing the duplicated pole vertices and the wrap-around copy. The merge
-> distance is derived from the *shortest* edge the sphere produces (a small
-> fraction of the tightest near-pole ring spacing), so it fuses only genuinely
-> coincident generated vertices and never reaches existing geometry — preserving
-> the no-de-duplication-against-the-prior-mesh discipline of the intro. A direct
-> build needs no merge at all; it mints each pole once.
+With `v = 1` a wall is in both pole bands. §7 covers that.
 
-Faces are built with the standard face-create primitive
-([`BMESH_API.md`](../BMESH_API.md) §3 "Creation and deletion"), reusing the ring
-and meridian edges, so the sphere is a single connected, closed, watertight shell
-(`χ = 2`, §6), not separate strips.
+### 3.1 The merge
+
+The merge is the spatial remove-doubles ([`REMOVE_DOUBLES.md`](REMOVE_DOUBLES.md)) over all
+vertices that the operator made, listed in the order of their slots. No other vertex takes part.
+
+**The distance.** It is a third of the smaller of two lengths, the side of a band along a meridian
+and the side of the ring next to the pole:
+
+```
+δ      = π / v                                   (π in f32)
+along  = 2 · r · sin(δ / 2)
+p      = (r · sin δ,  0,  r · cos δ)
+around = length of  p − turn(p)                  (the turn of §2.2, without the lift)
+
+distance = min(along, around) / 3
+```
+
+As real numbers, for a positive radius this is
+
+```
+distance = (2r / 3) · min( sin(π / 2v),  sin(π / v) · sin(π / u) )
+```
+
+Here and in §4, a length is `sqrt(x·x + y·y + z·z)`, with every step in `f32` and no scaling
+against overflow or underflow. So `around` is 0 when it should be below about 2.6e-23, and infinite
+when it should be above about 1.8e19. In the second case the distance is `along / 3`.
+
+`along` has the sign of the radius and `around` is never negative. A negative radius therefore
+gives a negative distance. Two counts depend on how `f32` rounds `π`:
+
+| Count | Distance |
+|---|---|
+| `u = 1` | The turn is a full circle less 1.7e-7. `around` is `1.75e-7 · r · sin δ`, not 0, and the distance is `5.8e-8 · r · sin δ`. |
+| `u = 2` | `around` is the diameter of the ring next to the pole. |
+| `v = 1` | `sin δ` is −8.7e-8, not 0. For `u ≥ 2` the distance is `5.8e-8 · r · sin(π / u)`, and a little more where `k` is not 1: `5.4e-8 · r` at `u = 3` and `4.6e-8 · r` at `u = 4`. |
+| `u = v = 1` | `5.1e-15 · r` |
+| `v = 2` | `along` is `1.41 · r` and `around` is `2r · sin(π / u)`, which is the smaller from `u = 5` on. |
+
+**What survives.** Each group of vertices within the distance keeps one, by
+[`FIND_DOUBLES.md`](FIND_DOUBLES.md) §3.4 and §4.4, and the survivor keeps its own position:
+
+- **A pole** has `u + 1` copies. The survivor is the copy nearest to the average of the list, in
+  which the start of the search counts twice. If all copies have the same position, it is the one
+  in the lowest slot, which is the first meridian's on a mesh without free slots. If `k` of §2.2 is
+  not 1, the copies at the north pole are apart and another one survives: on an empty mesh the
+  second of four at `u = 3`, `v = 2`, and the third of five at `u = 4`, `v = 3`.
+- **A seam vertex** is a pair of `P(a, 0)` and `P(a, u)`. If their positions are equal to the bit,
+  the lower slot survives. Otherwise it is the one that comes first in the order of the search
+  tree, whichever slot it has. That order depends on rounding, and can differ between two rings of
+  one sphere. At `u = 8`, `v = 6`, `r = 1` on an empty mesh, rings 1 to 3 keep `P(a, 0)` and rings
+  4 and 5 keep `P(a, 8)`.
+
+To get the same survivors, run the same search on the positions of §2.2. The choice does not
+depend on the wall order. It can depend on the slots that were free before the call, because
+they change the order of the list.
+
+**What the merge does to the elements.** This is the weld of [`WELD_VERTS.md`](WELD_VERTS.md) §5
+and §6. On a closed sphere with `u ≥ 3`:
+
+1. *Edges.* Go through the edges by slot. One with a merged vertex at an end is replaced by the
+   edge between the survivors. That edge is made if there is none yet, and takes a slot at that
+   moment. Edges between two copies of one pole collapse.
+2. *Faces.* Go through the faces by slot. Each wall at a pole and each wall beside a seam vertex
+   that does not survive is rebuilt around the survivors. It keeps its slot. No face is lost.
+3. *Freeing.* The collapsed and replaced edges are freed in the order of their slots, then the
+   merged vertices in the order of theirs.
+
+**When neighbours are joined.** Neighbouring vertices of a sphere are normally at least three
+times the distance apart, so none are joined. They are in three cases, because the search compares
+squares in `f32` ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §3.1):
+
+- **Small radius.** Two vertices less than about 2.6e-23 apart have a squared distance of 0, and
+  the square of the distance is 0 too. At a still smaller radius `around` is 0, and so is the
+  distance itself. The search then goes on only to points that are level with its centre on the
+  axis of each node, and joins those that it reaches. With 4 columns and 3 bands the
+  sphere is closed at radius 1e-22 and has 9 vertices, 19 edges and 11 faces at 1e-24, on an empty
+  mesh.
+- **Small radius at `u = 1`.** The two meridians are at most `1.75e-7 · r` apart, so this starts
+  below a radius of about 1.5e-16. With `v = 2`, both are there at radius 1e-15. At 1e-17 they are
+  joined, and three vertices, two edges and no face are left.
+- **Large radius.** Above a distance of 1.8e19 its square is infinite. With 4 columns and 3 bands
+  the sphere is closed at radius 1e19, and has 7 vertices, 14 edges and 9 faces at 1e21. Above a
+  radius of 1.7e38 the distance itself is infinite and one vertex is left.
+
+**When the seam stays open.** The distance falls with more columns while the error of the turn
+grows. At `v = 2` the last copy of the equator's vertex first ends out of reach at `u = 8502`.
+Below that, the seam closes at every count. Above it, whether it closes changes from count to
+count. At `u = 11499` the gap is 2.2 times the distance. The sphere then has one vertex and two
+edges more than §6 says, and both meridians of the seam are boundaries. With more bands the seam
+can stay open at some rings and close at others. More bands bring the limit down: to 5895 columns
+at `v = 6`, 3676 at `v = 16`, 1862 at `v = 64` and 896 at `v = 256`. These limits come from the
+arithmetic above. BMesh itself closes the seam at 8501 by 2 and 3675 by 16, and leaves it open at
+8502 by 2, 3676 by 16, 11,499 by 2 and 896 by 256. With `v ≥ 2` the poles closed at every count
+tried.
 
 ---
 
 ## 4. UV population (`calc_uvs`)
 
-When `calc_uvs` is set **and** the mesh has an active per-loop 2-component float
-(UV) layer, the operator paints a default **equirectangular** (latitude/longitude)
-unwrap across all of the new faces; if no such layer exists, `calc_uvs` is
-silently a no-op (the flag never creates a layer). The unwrap is computed from the
-**local** sphere positions, *before* `matrix` is applied (§2.3).
+With `calc_uvs` set and an active per-loop layer of two floats, write a longitude/latitude unwrap
+to that layer. It covers each face whose corners are all on vertices that the operator made. Other
+layers keep their default, 0. The positions are those after the merge and before `matrix`.
 
-For a loop sitting on lattice vertex with local position `(x, y, z)` and length
-`len = √(x² + y² + z²)`:
+`U` and `V` are the two coordinates of a UV. `u` and `v` are still the counts.
 
-```
-θ = atan2(y, x)                  (longitude angle)
-φ = acos(z / len)                (latitude angle from +z, clamped/safe at the poles)
-u = 0.5 + θ / (2π)               (longitude → horizontal)
-v = 1 − φ / π                    (latitude → vertical, north pole at v = 1)
-```
+Go through the faces in storage order. For each:
 
-So the north pole maps to the top edge (`v = 1`) and the south pole to the bottom
-edge (`v = 0`); longitude wraps the horizontal axis once around the square.
+1. **Middle.** If the face has three corners, take the mean of their `x` and of their `y`, pole
+   included.
+2. **Longitude.** For a corner at `(x, y, z)`, let `θ = atan2(y, x)`. If the face has three corners
+   and both `|x|` and `|y|` are below **0.0001**, use the middle instead: `θ = atan2(middle.y,
+   middle.x)`. This limit is a length, and does not scale with the radius.
+3. **Seam.** If `θ` is within **0.0001** of `+π`, set it to `−π`.
+4. Write, with the argument of `acos` clamped to −1 and 1,
 
-Three corrections make the seam behave (the same kind of position-keyed seam
-handling create-cone §4 needs for its strip):
+   ```
+   U = 0.5 + θ / 2π
+   V = 1 − acos(z / length(x, y, z)) / π
+   ```
 
-- **Pole faces have no longitude of their own.** A pole vertex sits on the axis
-  (`x ≈ y ≈ 0`), so its `atan2(y, x)` is meaningless. For a triangle (a pole-cap
-  face) the pole loop instead takes the longitude of the face's **averaged**
-  non-pole corners, so the apex lands at the same `u` column as its rim.
+5. **Wrap.** Find the largest `U` in the face. Add 1 to each corner's `U` that is more than
+   **0.5** below it. The pole's corner takes part like the others.
 
-- **The wrap seam.** A loop whose longitude is essentially `+π` (the back of the
-  sphere) is pinned to `−π` so it reads as the left edge rather than the right;
-  and within each face, any corner more than half the square to the left of the
-  face's right-most corner is shifted right by a full `1.0`. Together these keep a
-  face that straddles the `θ = ±π` seam from smearing across the whole square.
+When all faces are done, subtract the smallest `U` of all from every `U`.
 
-- **A final left-justify.** After every face is unwrapped, the global minimum `u`
-  is subtracted from all painted UVs, so the unwrap's left edge sits at `u = 0`.
+The results:
 
-As with create-cone §4 and create-circle §4, the unwrap is position-keyed, so
-shared corners between adjacent faces agree automatically (modulo the seam
-shifts). A genuinely degenerate input (`radius = 0`, where `len = 0` makes
-`z / len` ill-defined) leaves the unwrap ill-defined; a parity comparison should
-treat such UVs as don't-care and only require that the operator not crash (the
-same stance as create-circle §4 / §7).
+- The north pole is at `V = 1` and the south pole at `V = 0`.
+- Away from the poles, the faces around a vertex give it the same UV, or values of `U` that are
+  1 apart at the seam.
+- A pole has a different `U` in each of its triangles: the middle of that triangle. In the sphere
+  of §2.1, the triangles over longitudes 0–1 and 1–2 give the north pole values of `U` that are
+  one sixth apart.
+- If `|x|` and `|y|` are below 0.0001 all along the ring next to a pole, as they always are below a
+  radius of 0.0001, all three corners of its triangles have the same `U`. Quads are not affected.
+- Above a radius of about 1.8e19 the length is infinite, and `V` is 0.5 at every corner. Near 1e-22
+  the length loses most of its digits: at 4 columns and 3 bands the rings are at 0.3316 and 0.6684
+  instead of 1/3 and 2/3. Where the length is 0, a corner with `z > 0` gets 1, one with `z < 0` gets
+  0, and one with `z = 0` gets NaN.
+- At `u = 2` the two rim corners of a triangle are 0.5 apart in `U` up to rounding, and the middle
+  is on the axis up to rounding. So rounding decides whether step 5 moves a corner. Leave the UVs of
+  `u = 2` out of a comparison.
+- At `v = 1` and `u = 3` or `4`, every corner is on the axis, and `U` is 0 everywhere.
+- With a negative radius the walls at the poles are still quads, so step 2 does not use the middle.
+  Their pole corners are at `x = 0`, `y = 0`, where `θ` is 0 and `U` is 0.5 before the subtraction.
+  The `+ 0` in the turn of §2.2 matters here: with `x = −0`, `θ` would be `π`.
 
 ---
 
 ## 5. Algorithm, end to end
 
+`verts` and `edges` are indexed by latitude and by band.
+
 ```rust
-fn create_uvsphere(mesh: &mut Mesh, p: CreateUvSphereParams) -> Vec<Vertex> {
-    let u = p.u_segments.max(1);   // clamp, NOT a no-op (§1, §7)
-    let v = p.v_segments.max(1);
-    let r = p.radius;
+fn create_uvsphere(mesh: &mut Mesh, params: &UvSphereParams) -> Vec<Vertex> {
+    let columns = params.u_segments.max(1);
+    let bands = params.v_segments.max(1);
 
-    // Direct build (the §2.2 sweep reaches the same mesh by a different route).
-    let north = mesh.vertex_create(vec3(0.0, 0.0,  r));
-    let south = mesh.vertex_create(vec3(0.0, 0.0, -r));
+    let mut meridian = first_meridian(mesh, bands, params.radius);      // §2.2
+    let mut made = meridian.verts.clone();
+    let turn = Turn::new(columns, meridian.verts[bands]);               // k and lift from §2.2
 
-    // Interior rings a = 1 .. v-1, each u vertices (§2.1).
-    let mut ring = vec![vec![Vertex::NULL; u]; (v.max(1)) as usize]; // index [a][j]
-    for a in 1..v {
-        let phi = PI * (a as f32) / (v as f32);
-        let (s_phi, c_phi) = (phi.sin(), phi.cos());
-        for j in 0..u {
-            let theta = TAU * (j as f32) / (u as f32);
-            ring[a][j] = mesh.vertex_create(vec3(
-                r * s_phi * theta.sin(),   // +sin: clockwise from +z (§2.1)
-                r * s_phi * theta.cos(),
-                r * c_phi,
-            ));
+    for _ in 0..columns {
+        let verts = mesh.copy_verts_by_slot(&meridian.verts);
+        let edges = mesh.copy_edges_by_slot(&meridian.edges, &verts);
+        for band in any_order(0..bands) {
+            let (upper, lower) = (band, band + 1);
+            // Makes the ring edge at the lower latitude first, then the one at the upper.
+            mesh.add_wall([
+                meridian.verts[lower],
+                meridian.verts[upper],
+                verts[upper],
+                verts[lower],
+            ]);
         }
-    }
-
-    // North pole fan (§3).
-    for j in 0..u {
-        mesh.face_create_verts(&[north, ring[1][(j + 1) % u], ring[1][j]], true);
-    }
-    // Interior quad bands (§3).
-    for a in 1..(v - 1) {
-        for j in 0..u {
-            mesh.face_create_verts(
-                &[ring[a + 1][j], ring[a][j], ring[a][(j + 1) % u], ring[a + 1][(j + 1) % u]],
-                true,
-            );
+        for &vert in &verts {
+            mesh.set_position(vert, turn.apply(mesh.position(vert)));
         }
-    }
-    // South pole fan (§3).
-    for j in 0..u {
-        mesh.face_create_verts(&[south, ring[v - 1][j], ring[v - 1][(j + 1) % u]], true);
+        made.extend(&verts);
+        meridian = Meridian { verts, edges };
     }
 
-    if p.calc_uvs { paint_sphere_uvs(mesh, &p); }   // §4 — local positions, before matrix
+    made.sort_by_key(|&vert| mesh.slot(vert));
+    remove_doubles(mesh, &made, merge_distance(columns, bands, params.radius), false);  // §3.1
+    made.retain(|&vert| mesh.is_live(vert));
 
-    // Transform every generated vertex in one pass (§2.3).
-    for vert in mesh.newly_created_verts() {
-        mesh.set_position(vert, p.matrix.transform_point(mesh.position(vert)));
+    if params.calc_uvs {
+        paint_sphere(mesh, &made);                                      // §4
     }
-
-    surviving_marked_verts(mesh)   // verts.out — set pinned, order a don't-care (§8.2)
+    for &vert in &made {
+        mesh.set_position(vert, params.matrix.transform_point(mesh.position(vert)));
+    }
+    made                                                                // in slot order
 }
 ```
-
-The reference operator instead lays the single meridian arc, runs an **edge-only
-extrude** plus a **rotate** `u` times (the §2.2 sweep), and finishes with a
-**vertex-merge** (remove-doubles) pass to fuse the pole duplicates and close the
-seam (§3). Both routes are valid; the direct build above introduces no Euler
-operator beyond element-create and face-create, while the sweep additionally uses
-extrude, rotate, and the merge — the three places BMesh performs surgery beyond
-bare creation, and the source of its `verts.out` slot order (§8.2).
 
 ---
 
 ## 6. Element-count delta
 
-Let `u = u_segments` and `v = v_segments` (both after the §1 clamp to ≥ 1). For
-the **well-formed regime** (`u ≥ 3`, `v ≥ 2`) the sphere is a closed manifold:
+For `u ≥ 3`, `v ≥ 2` and a positive radius, within the limits of §3.1:
 
 | Element | Count | Breakdown |
 |---|---|---|
-| ΔV | `u·(v − 1) + 2` | `v − 1` interior rings of `u` vertices each, plus the 2 poles |
-| ΔE | `u·(2v − 1)` | `u·(v − 1)` latitude-ring edges + `u·v` meridian edges |
-| ΔF | `u·v` | `u·(v − 2)` quad bands + `2u` pole-fan triangles |
-| ΔLoops | `u·(4v − 2)` (= `2u·(2v − 1)` = 2·ΔE) | `u·(v − 2)·4` band-quad loops + `2u·3` pole-fan loops |
-| χ = V − E + F | `2` | closed sphere-topology shell |
+| ΔV | `u·(v − 1) + 2` | `v − 1` rings of `u` vertices, and two poles |
+| ΔE | `u·(2v − 1)` | `u·(v − 1)` ring edges and `u·v` meridian edges |
+| ΔF | `u·v` | `u·(v − 2)` quads and `2u` triangles |
+| ΔLoops | `u·(4v − 2)` | two for each edge |
+| V − E + F | `2` | a closed sphere |
 
-Of the faces, exactly `2u` are **triangles** (the two pole fans) and
-`u·(v − 2)` are **quads** (the interior bands). When `v = 2` there are no interior
-bands at all — the sphere is two triangle fans meeting at a single equator ring (a
-bicone), `ΔF = 2u` triangles, `ΔV = u + 2`, `ΔE = 3u`. The deltas are
-**additive** over the prior mesh: create-uvsphere never removes or modifies a
-pre-existing element.
-
-(The count formulas above describe **only** the well-formed regime `u ≥ 3`,
-`v ≥ 2`. The degenerate regimes `u = 1`, `u = 2`, and `v = 1` each collapse to a
-*different* count triple than these formulas predict — the sweep lands
-distinct longitudes on top of one another and the merge welds the coincident
-elements — so §7 gives the actual `(V, E, F)` for each. Do not extrapolate the §6
-formulas below `u = 3` or `v = 2`.)
+With `v = 2` there is one ring, and the sphere is two fans of triangles. Nothing that was in the
+mesh before is changed, so the counts add to those already there. §7 has the counts in all other
+cases.
 
 ---
 
 ## 7. Edge cases
 
-- **`u_segments ≤ 0` / `v_segments ≤ 0` — clamp to `1`, NOT a no-op.** The kernel
-  raises any segment count below `1` up to `1` before building: a zero count would
-  otherwise yield an empty/invalid sweep, so the kernel raises it to `1`. This is a
-  **genuine divergence from
-  create-cone**, whose `segments = 0` builds nothing (CREATE_CONE.md §7), and from
-  create-circle's identical no-op — create-uvsphere clamps the way create-grid
-  clamps. A parity implementation must clamp, not skip and not error.
+**Low counts.** All of these are valid meshes: every corner is on the edge to the next corner, and
+no edge joins a vertex to itself. The counts are for radius 1.
 
-- **`u_segments = 1` — degenerate doubled meridian.** A single longitude means the
-  sweep rotates a full `−2π` in one step, landing the swept copy back on the
-  original meridian. The merge welds the seam but leaves a *doubled* arc: the
-  interior latitude rings carry **two** vertices each (the original arc vertex and
-  its swept image, coincident but not fused because the sweep produced a genuine
-  second element per interior station), and the poles collapse to one vertex each.
-  The empirically-pinned result is
-  **`(V, E, F) = (2v, 3v − 1, v)`** — e.g. `u = 1, v = 6 → (12, 17, 6)`. This is
-  the load-bearing count; note it is *not* "just the meridian arc" (`v + 1`
-  vertices) but roughly twice that. The `v` faces are ill-formed (each a zero-width
-  bigon/degenerate strip); their exact loop structure is a **don't-care** — only
-  the `(V, E, F)` triple is pinned. Accepted but geometrically degenerate; the §6
-  formulas do not apply. The editor layer clamps `u` to ≥ 3; the kernel does not.
+| `u` | `v` | V, E, F | What is left |
+|---|---|---|---|
+| 1, 2, or 5 and more | 1 | 2, 1, 0 | The two poles and one edge between them. Every wall loses an edge at each pole and is dropped. |
+| 3 | 1 | 5, 7, 3 | The south pole, and four copies of the north pole. |
+| 4 | 1 | 6, 9, 4 | The south pole, and five copies of the north pole. |
+| 1 | 2 or more | `2v, 3v − 1, v` | The poles are merged and the two meridians are not. |
+| 2 | 2 or more | `2v, 3v − 1, v` | A flat disc of one layer. |
 
-- **`u_segments = 2` — degenerate flat lens.** Two longitudes at `θ = 0` and
-  `θ = π` form a flat "lens" with zero enclosed volume: the two meridians lie in a
-  common plane, so the band quad on the `θ = 0` side and its partner on the
-  `θ = π` side are geometrically coincident and the merge **welds** them together.
-  The §6 formulas would predict `F = u·v = 2v`, but the weld halves that: the
-  empirically-pinned result is **`(V, E, F) = (2v, 3v − 1, v)`** — the *same*
-  triple as `u = 1`, e.g. `u = 2, v = 6 → (12, 17, 6)`. The load-bearing fact is
-  `F = v` (not `u·v`); the exact loop structure of the welded planar faces is a
-  **don't-care**. Accepted, ill-formed.
+- **`v = 1`, `u = 3` or `4`.** The copies of the north pole are 1.2e-7 of the radius apart (§2.2).
+  The distance is at most 5.4e-8 of the radius (§3.1), so they stay apart. The south pole does not
+  move, and its copies merge. Each step leaves one triangle, with corners `S`, one copy of the
+  north pole, and the next copy. An edge joins each copy to the next, and one joins each to `S`. At
+  no other `u` up to 20,000 is the drift larger than the distance.
+- **`u = 1`.** The last copy of a ring vertex is `1.75e-7 · r · sin φ_a` from the first, which is
+  at least three times the distance. The poles are on the axis and merge. The result has a triangle
+  at each pole and `v − 2` quads between the two meridians. All have almost no area.
+- **`u = 2`.** The two walls of a band have the same corners after the merge, in opposite winding,
+  and one of them stays. A wall without a merged corner is left as it is, and the other one is
+  dropped. If both have a merged corner, the one in the lower slot is rebuilt and the other is
+  dropped. That is the first step's, unless slots that were free before the call put the second
+  step's first. The wall order can then decide which one stays, and with it the winding. The two
+  edges of a ring also become one, the one whose ends both survive.
 
-- **`v_segments = 1` — full collapse to the polar axis.** With `v = 1` the meridian
-  arc is just the two poles joined by one edge, with **no interior rings**. Sweeping
-  that bare pole-to-pole edge produces `u` faces whose only vertices are the two
-  poles — every swept copy of the arc shares both endpoints, so the merge welds the
-  whole fan down onto a single polar-axis edge. The robust, empirically-pinned
-  result for `u ≥ 5` is **`(V, E, F) = (2, 1, 0)`**: two pole vertices, one edge
-  between them, and **zero** faces (the would-be bigon faces are all degenerate and
-  are discarded, not retained). This is the load-bearing count. At low `u` the merge
-  threshold does not fuse the fan completely, leaving a fragile partial survival
-  (`u = 3 → (5, 7, 3)`, `u = 4 → (6, 9, 4)`); these low-`u` triples are a
-  **don't-care** — a merge-threshold artifact not worth pinning. The §6 formulas do
-  not apply at any `u`. Accepted, ill-formed; the well-formed minimum is `v = 2`.
+**Counts below 1** give the result of 1, on each axis.
 
-- **`v_segments = 2` — the bicone (minimum well-formed sphere).** Exactly one
-  interior ring (the equator); no quad bands, two triangle fans meeting at the
-  equator. `ΔV = u + 2, ΔE = 3u, ΔF = 2u` (all triangles), `χ = 2`. The smallest
-  genuinely closed sphere.
+**`radius = 0`.** All vertices are at the origin and the distance is 0. The search takes vertices at
+distance 0, so all merge. One vertex is left, the one in the lowest slot, and no edge or face. The
+weld first splits the walls that have the survivor and another corner opposite it, and those
+halves go too. There is no face to write UVs to. The slots that were used are all free afterwards,
+but for the survivor's.
 
-- **`radius = 0` — collapse without de-dup.** Every lattice vertex lands at the
-  origin; the topology is built as usual (the merge threshold derives from edge
-  lengths, which are all `0`, so the pass is a near no-op on already-coincident
-  points) but every face is zero-area. Pathological; a parity implementation must
-  not crash, but the exact resulting topology and the UVs (where `z / len` is
-  `0 / 0`) are a **don't-care**, the same stance as create-circle's `radius = 0`
-  §4 / §7.
+**Negative radius.** The sphere is turned inside out through the origin, with the corner order of
+§3 unchanged. The distance is negative, and a search with a negative distance finds nothing
+([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §3.1), so nothing is merged. What is left is the result of
+the sweep: `(u + 1)(v + 1)` vertices, `v(u + 1) + u(v + 1)` edges and `u · v` quads. The seam is
+open. Each pole is a row of `u + 1` vertices in one place, or nearly so, with an edge from each to
+the next. At `u = 8`, `v = 6` that is 63 vertices, 110 edges and 48 quads. §4 gives the UVs.
 
-- **Negative `radius`.** Places every vertex at `−radius` along its local
-  direction — a point reflection of the sphere through the origin, which (being a
-  central inversion) flips facing without changing corner order. Topology and
-  winding-as-corner-order are unchanged, the same way a mirror `matrix` flips
-  geometric facing only (§2.3).
+**No UV layer.** `calc_uvs` changes nothing. The mesh is the same as with the flag clear.
 
-- **`calc_uvs` set but no UV layer present.** The UV pass is skipped entirely (the
-  flag never creates a layer). Same topology as `calc_uvs = false`.
-
-- **Non-empty mesh.** Create-uvsphere appends to existing geometry and never
-  clears it; the sphere is a disjoint island unless geometrically coincident with
-  existing verts (which it still does not merge into — the internal merge is over
-  its own generated vertices only, §3).
-
-- **No failure mode.** Any finite `radius`, `matrix`, and segment counts produce a
-  valid (possibly degenerate) result; there is no input that makes the operator
-  fail or build nothing (the clamp guarantees at least the `u = v = 1` degenerate
-  case, which still emits at minimum the two poles and the polar-axis edge joining
-  them — the `v = 1` collapse of §7 — never an empty mesh). Its exact
-  `(V, E, F)` in the fully-collapsed `u = v = 1` corner is a **don't-care**,
-  sharing the fragile low-`u`, `v = 1` merge-threshold sensitivity noted in §7.
+**A mesh with elements in it.** They keep their slots and values, even where the sphere touches
+them. New elements take free slots first (§8.2).
 
 ---
 
 ## 8. Equivalence and testing
 
-Two create-uvsphere implementations are compatible if, for matching parameters,
-the post-operator meshes are **isomorphic per
-[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)**. The observable contract:
+Two implementations are compatible if, for the same parameters, the meshes are isomorphic by
+[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md), and stored alike by §8.2. Compare:
 
-- **Topology / counts** — the `ΔV / ΔE / ΔF / ΔLoops` of §6 for the relevant
-  `(u, v)`, and the connectivity: `v − 2` quad bands of `u` quads each between the
-  `v − 1` interior rings, plus a `u`-triangle fan at each pole. A topology-only
-  canonical form captures all of this directly. The bicone (`v = 2`, all
-  triangles) versus the general sphere (`v ≥ 3`, quad bands present) is a genuine
-  topological divergence, pinned without attribute machinery.
-
-- **Positions** — each lattice vertex at its transformed
-  `P(a, j) = (r·sin φ_a·sin θ_j, r·sin φ_a·cos θ_j, r·cos φ_a)` (the `+sin/+cos`
-  clockwise convention of §2.1), each pole at the transformed axis point, within
-  the comparison's position quantisation. The `radius`/`matrix` interaction and
-  the pole collapse are pinned by the position comparison.
-
-- **Winding** — every band quad and pole triangle wound outward (§3). An
-  orientation-sensitive comparison pins this; the clockwise longitude layout
-  (§2.1) plus the §3 corner orders are what an implementation must match to land
-  the outward facing. A mirror or central-inversion (`radius < 0`) flips geometric
-  facing without changing corner order — the corner sequence is the invariant.
-
-- **UVs (when `calc_uvs` and a layer exists)** — the equirectangular unwrap of §4.
-  This axis is **only** captured if the canonical form captures the per-loop UV
-  layer; a topology-only form does not see UVs, so a UV-decorated scaffold must use
-  a layer-aware canonical form (`from_*_with_layers`) — the same canonical-coverage
-  caveat as create-cone §8 and create-circle §8.
-
-- **`verts.out` order** — *not* a clean contract; see §8.2.
+- **Counts and connections**, by §6 and §7.
+- **Positions**, within a tolerance that grows with the radius and with `u`, because BMesh's errors
+  do (§2.2). `3e-7 · |r| · (u + 4)` is enough without a matrix.
+- **Winding and first corners**, by §3.
+- **UVs**, by §4, in a comparison that reads the UV layer. Leave them out at `u = 2`.
+- **Storage**, by §8.2.
 
 ### 8.1 Strong A/B cases
 
-- **Default sphere (headline).** A well-formed `u × v` sphere (e.g. `u = 8`,
-  `v = 6`): `u·(v − 1) + 2` verts, `u·(2v − 1)` edges, `u·v` faces, two pole fans
-  and `v − 2` quad bands. The minimal pin of "ring stack plus two pole fans".
+- A sphere with quads, such as 8 by 6, and one without, such as 6 by 2.
+- Each low count of §7, and counts of 0 and less against 1.
+- Radius 0, a negative radius, and two different positive ones.
+- A radius below 0.0001, for the UVs.
+- A radius on each side of each limit in §3.1, and a count on each side of the one for the seam.
+- A matrix that moves and turns, with UVs.
+- A mesh that holds other elements, with and without free slots.
 
-- **Bicone (`v = 2`).** One equator ring, all-triangle: `u + 2` verts, `3u`
-  edges, `2u` triangle faces. Paired with the default sphere this pins the
-  presence/absence of interior quad bands as a topological switch.
+### 8.2 Storage order
 
-- **Segment-count clamp (the create-cone divergence).** Build with
-  `u_segments = 0` and assert it equals a `u_segments = 1` build (and likewise for
-  `v_segments`). This pins the clamp-to-`1`, the headline behavioural divergence
-  from create-cone's `segments = 0` no-op. The contrast that makes it meaningful:
-  the same call must **not** build nothing on a populated mesh (a clamp regression
-  to a no-op would leave the mesh unchanged).
+A new element takes the slot freed last, or the first one never used if none is free
+([`../BMESH.md`](../BMESH.md) §3). `verts.out` lists the vertices by slot, and a walk over the mesh
+meets every element by slot. The order follows from the passes.
 
-- **`radius` scaling.** Two builds at distinct non-zero radii (e.g. `1` and `2`) —
-  the lattice scales; the position comparison separates them. Pins the `radius`
-  parametrisation.
+**The sweep.** On a mesh without free slots, count slots from the first new one:
 
-- **Transform applied.** A non-identity `matrix` (translate + rotate, or
-  non-uniform scale) — every vertex at its transformed position. Pins the §2.3
-  final-pass transform.
+| Made in | Vertices | Edges | Faces |
+|---|---|---|---|
+| The first meridian | `P(a, 0)` at `a` | band `a` at `a` | |
+| Step `s`, from 0 | `P(a, s+1)` at `(s+1)(v+1) + a` | the copy of band `a` at `v + s(2v+1) + a`, then the `v + 1` ring edges in the wall order | the `v` walls from `s · v` on, in the wall order |
 
-- **Append onto a populated mesh (additive contract).** Build a sphere on a mesh
-  carrying an unrelated island; the result is the prior island **plus** the
-  sphere, additive counts, no merge into existing verts — mirrors the create-cone
-  / create-circle additive precedents, and exercises that the internal merge (§3)
-  stays confined to the sphere's own vertices.
+If slots were free, each row takes them first, newest first. A copied meridian is then stored in
+another order than its source, and the next step copies it in that order.
 
-- **`calc_uvs` equirectangular unwrap (layer-aware).** With a per-loop UV layer
-  registered, build a sphere with `calc_uvs = true` and compare a layer-aware
-  canonical form: the longitude → `u`, latitude → `v` unwrap lands on both sides.
-  Pinned only when the canonical form captures the UV layer (§8); the natural UV-
-  axis follow-up. A flag-fires-vs-clear contrast confirms the flag is load-bearing.
+The ring edges of a step come in the wall order like this: each wall makes the edge at its lower
+latitude if it is missing, then the one at its upper latitude. The first wall to reach a latitude
+also decides the order of the stored ends. Taking the bands from south to north gives the
+latitudes `v, v − 1, …, 0`.
 
-### 8.2 The `verts.out` slot order is a don't-care artifact
+**The merge.** No element that stays is moved. Edges that the merge makes take the slots that are
+still free, then the next new ones, in the order of the edges that they replace. The slots of the
+merged elements are left free. The next vertex made after the call takes the slot of the merged
+vertex stored last, the one after it the slot before that, and so on. Edges do the same with the
+replaced and collapsed edges, and faces with the dropped walls.
 
-The surviving `verts.out` set is exactly the `u·(v − 1) + 2` sphere vertices, and
-its **count, position multiset, and "exactly two poles" structure are the real,
-isomorphism-adjacent contract**. The **slot order, however, is not**. The
-reference operator builds the sphere by sweeping a meridian and then running a
-vertex-merge pass to fuse the pole duplicates and close the seam (§2.2, §3); that
-merge **frees** the redundant duplicate vertices and recycles their storage slots,
-permuting the surviving order into a deterministic-but-fragile arrangement that
-depends on the vertex pool's free-slot recycling.
+If the merge leaves no edge or no face in the whole mesh, and the pool of that kind had more than
+one chunk, the pool is reset and the next elements of that kind take slots 0, 1, 2 and so on
+([`../BMESH.md`](../BMESH.md) §3, *Pool reset*). On a mesh made empty and at a positive radius, this
+happens to the faces at `v = 1` from 585 columns on. At 584 the next face still takes the slot of
+the last wall.
 
-An implementation that mints the lattice directly (§2.2, §5) and emits a clean
-pole-then-rings order is **topologically correct** and differs from the reference
-*only* on this unpinned axis. Match the reference permutation only if byte-
-identical `verts.out` slot order is explicitly required; otherwise treat the
-sphere's slot order as a don't-care and pin the survivor **set** by
-position/topology (count `u·(v − 1) + 2`, the position multiset, and the two pole
-positions present exactly once each).
+**The first edge of a vertex** is the oldest one left in its disk cycle. New edges go to the end of
+the cycle, and the merge removes edges without moving the others. The ring edges at a vertex come
+from two different steps, so the wall order does not change which edge is first.
+
+**What the wall order changes:**
+
+| | Fixed | Follows the wall order |
+|---|---|---|
+| Vertices | position and slot of each, `verts.out`, the slots left free | |
+| Edges | the slots and ends of the meridians' copies, which vertices are joined | which ring edge is in which slot, the order of its two ends, the slots of edges made by the merge, and the order of the free slots |
+| Faces | the slots in use by each step, the first corner, winding and UVs of each wall, the slots left free | which wall of a step is in which of its slots |
+| First edges | the first edge of each vertex, by its two ends | its slot |
+| At `u = 2` | the vertices, and the edges and faces by their vertices | which of two walls stays and so its winding, first corner and slot, and the face slots left free |
+
+With `v = 1` there is one wall in each step, and everything is fixed.
+
+To compare two implementations, read the wall order of each step from the slots of its faces.
+Then build the result in that order and compare everything. At `u = 2`, where walls are dropped,
+try each order that fits the walls that are left.
+
+**Example: 3 columns, 2 bands, radius 1, an empty mesh, each step taking the lower band first.**
+`N_s`, `E_s` and `S_s` are the vertices of meridian `s`. The sweep fills vertex slots 0 to 11, edge
+slots 0 to 16 and face slots 0 to 5. The merge keeps `E_0`, `S_0` and `N_1`, and makes five edges in
+slots 17 to 21. `N`, `S` and `E_j` below are the survivors:
+
+| Place | Vertex | slot | Edge | slot | Face | slot |
+|---|---|---|---|---|---|---|
+| 0 | `E_0` | 1 | `(E_0, S)` | 1 | `S, E_0, E_1` | 0 |
+| 1 | `S` | 2 | `(N, E_1)` | 2 | `E_0, N, E_1` | 1 |
+| 2 | `N` | 3 | `(E_0, E_1)` | 5 | `S, E_1, E_2` | 2 |
+| 3 | `E_1` | 4 | `(E_1, E_2)` | 10 | `E_1, N, E_2` | 3 |
+| 4 | `E_2` | 7 | `(N, E_0)` | 17 | `S, E_2, E_0` | 4 |
+| 5 | | | `(E_1, S)` | 18 | `E_2, N, E_0` | 5 |
+| 6 | | | `(N, E_2)` | 19 | | |
+| 7 | | | `(E_2, S)` | 20 | | |
+| 8 | | | `(E_2, E_0)` | 21 | | |
+
+The next vertices take slots 11, 10, 9, 8, 6, 5 and 0, and then slot 12. The next edges take 16,
+15, 14, 13, 12, 11, 9, 8, 7, 6, 4, 3 and 0, and then 22. The next face takes slot 6.
 
 ---
 
 ## 9. Relationship to neighbouring operators
 
-- **[`CREATE_CONE.md`](CREATE_CONE.md)** is the two-ring member of the family and
-  the direct ancestor of create-uvsphere: a sphere is, in effect, a *stack* of
-  cone-style latitude rings (the same clockwise `(+sin, +cos)` longitude layout
-  and outward winding) with **both** ends collapsed to a pole apex. The two
-  differences to keep straight are the **count of rings** (a whole stack, not two)
-  and that the pole collapse is **unconditional at both ends** (create-cone
-  collapses an end only for a zero-radius ring, CREATE_CONE.md §2.3), plus create-uvsphere's
-  **clamp-to-minimum** of its segment counts where create-cone treats
-  `segments = 0` as a no-op (§1, §7).
-
-- **[`CREATE_CIRCLE.md`](CREATE_CIRCLE.md)** is the single-ring member; each of
-  the sphere's interior latitude rings is a create-circle ring (one of which, at
-  the equator when `v` is even, is the great circle of radius `radius`).
-
-- **[`CREATE_GRID.md`](CREATE_GRID.md)** shares the segment-count **clamp**
-  behaviour create-uvsphere uses (where create-cone/create-circle no-op on a zero
-  count); and the equirectangular UV unwrap (§4) is the spherical analogue of
-  create-grid's flat unit-square unwrap.
-
-- **The face-create primitive**
-  ([`BMESH_API.md`](../BMESH_API.md) §3 "Creation and deletion") builds the band
-  and fan faces; the reference operator additionally composes **edge-extrude**,
-  **rotate**, and a **vertex-merge** (remove-doubles) pass to sweep and seal the
-  sphere (§2.2, §3) — the Euler-level surgery a direct build can skip.
+- **[`CREATE_CONE.md`](CREATE_CONE.md)** makes two rings with the same order around the axis and the
+  same outward winding. It closes an end to a point only at a radius of 0, by collapsing edges.
+- **[`CREATE_CIRCLE.md`](CREATE_CIRCLE.md)** makes one ring, in the opposite direction.
+- **[`CREATE_GRID.md`](CREATE_GRID.md)** also raises a count below 1 to 1.
+- **[`CREATE_ICOSPHERE.md`](CREATE_ICOSPHERE.md)** makes a sphere of triangles without poles.
+- **[`EXTRUDE.md`](EXTRUDE.md)** §10, **[`ROTATE.md`](ROTATE.md)** and
+  **[`REMOVE_DOUBLES.md`](REMOVE_DOUBLES.md)** are the three operators that this one runs.

@@ -39,7 +39,7 @@ keyed, not position keyed** (§4).
 | Parameter | Type | Meaning |
 |---|---|---|
 | `subdivisions` | int | The **recursion depth**. `1` (and any value `≤ 1`) leaves the **bare icosahedron** — no edge subdivision is performed at all. Each increment past `1` halves the edge length: at level `n` every base edge is split into `2^(n−1)` equal segments (the *frequency* `k = 2^(n−1)`), so each base triangle is replaced by `k²` triangles. There is **no explicit clamp and no error** on out-of-range input: a `subdivisions` of `0`, a negative value, and `1` all reach the same `subdivisions ≤ 1` branch and produce the bare icosahedron (§7). The editor layer caps the property at `1..10`, but the kernel slot does not — a large value simply subdivides further (and, at extreme values, exhausts memory). |
-| `radius` | float | The **sphere radius** — every base vertex lands at distance `radius` from the local origin, and every subdivision vertex is projected out to the same distance `radius` (the spherical-subdivision smoothing target, §3). A `radius` of `0` collapses the whole sphere to the origin (§7), the same way create-uvsphere's `radius = 0` collapses its lattice. (Blender's *editor* historically labels this property "Radius"/"Size"; the kernel slot is `radius` and places vertices at distance `radius`.) |
+| `radius` | float | The **sphere radius** — every base vertex lands at distance `radius` from the local origin, and every subdivision vertex is projected out to the same distance `radius` (the spherical-subdivision smoothing target, §3). A `radius` of `0` puts every vertex at the origin and merges none (§7). (Blender's *editor* historically labels this property "Radius"/"Size"; the kernel slot is `radius` and places vertices at distance `radius`.) |
 | `matrix` | 4×4 matrix | An affine transform applied to **every** generated vertex in a single final pass, *after* the base mesh is built and subdivided (§2.4). The identity matrix leaves the sphere centred on the origin. Any affine map (including non-uniform scale, shear, and mirror) is honoured exactly; the final extent is the product of `radius` and `matrix`. The transform runs *after* subdivision precisely because the spherical projection (§3) must operate on the un-transformed sphere — applying `matrix` first would project onto the wrong surface. |
 | `calc_uvs` | bool | When set **and** the mesh carries an active per-loop 2-component float (UV) customdata layer, paint a default UV net onto the base faces (§4). When unset, or when no such layer exists, no UVs are written (the flag never creates a layer). **Note the UV layout is a fixed per-loop table assigned in face-build order, not a geometric function of position** (§4) — a critical difference from create-uvsphere's position-keyed equirectangular unwrap. |
 
@@ -349,9 +349,8 @@ Verified against the oracle:
   spherical projection's direction-from-origin is undefined (`0/0`), so the
   subdivision target is degenerate. The topology is still built; the geometry is a
   point cloud at the origin. Pathological; a parity implementation must not crash,
-  but the exact resulting positions (and any UVs) are a **don't-care**, the same
-  stance as create-uvsphere's `radius = 0` (CREATE_UVSPHERE.md §7) and
-  create-circle's `radius = 0` (CREATE_CIRCLE.md §7).
+  but the exact resulting positions (and any UVs) are a **don't-care**. Create-uvsphere at
+  `radius = 0` is different: it merges its vertices into one (CREATE_UVSPHERE.md §7).
 
 - **Negative `radius`.** Places every base vertex at `−radius` along its local
   direction — a point reflection (central inversion) of the sphere through the
@@ -456,9 +455,7 @@ The **slot order, however, is not**: the base 12 are created first, but the
 subdivision vertices are minted in the subdivision operator's internal
 edge/grid traversal order, which is an implementation detail. An implementation
 that mints the same vertex set in a different order is **topologically correct**
-and differs from the reference *only* on this unpinned axis — the same
-allocator/traversal-artifact caveat as create-uvsphere's `verts.out`
-(CREATE_UVSPHERE.md §8.2). Pin the survivor **set** (count, position multiset) if/when
+and differs from the reference *only* on this unpinned axis. Pin the survivor **set** (count, position multiset) if/when
 needed, never the slot order.
 
 ---
@@ -470,9 +467,9 @@ needed, never the slot order.
   icosphere's pole-free, seam-free geodesic triangulation. The icosphere's vertex
   distribution is far more uniform (every vertex five- or six-valent) and its faces
   are all triangles; the uvsphere mixes pole-fan triangles with equatorial quad
-  bands. The two share the "transform last" discipline and the `verts.out`
-  don't-care; they differ sharply on the UV axis (uvsphere position-keyed,
-  icosphere build-order-keyed — §4).
+  bands. Both apply `matrix` last. The order of create-uvsphere's `verts.out`
+  is specified (CREATE_UVSPHERE.md §8.2). The UVs of create-uvsphere follow from position,
+  and those of the icosphere from build order (§4).
 
 - **[`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md)** is the engine of the geodesic
   refinement (§3): create-icosphere is, after stage 1, *just* a spherical

@@ -1006,13 +1006,18 @@ count. The operator is a fixed number of mesh-wide passes:
 - Phase C edge pass (§5.1): O(`E`), each edge doing one O(1) map lookup and one
   O(valence) edge-existence query for the re-point.
 - Phase C face pass (§5.2/§5.3): O(`C`) to rebuild rings, plus one
-  face-existence query per rebuilt face (O(corner count)).
+  face-existence query per rebuilt face. The query goes through every face at the
+  first vert of the rebuilt ring, so it costs O(faces at that vert).
 - Phase D (§6): O(`V + E + F`) for the tagged sweep.
 
-Total: **O(`V + E + C`)** with a small number of SFME calls proportional to the
-number of self-merging faces. There is no per-vert neighbourhood walk and no
-region BFS — the cost is linear in the mesh, which is what lets remove-doubles
-weld a large dedup map in one pass.
+Total: **O(`V + E + C`)** if no vert has many edges or faces, with a small number of
+SFME calls proportional to the number of self-merging faces. There is no region BFS.
+
+If many rebuilt faces start at one vert, the face lookups grow with the square of its
+face count. The south pole of a UV sphere is such a vert
+([`CREATE_UVSPHERE.md`](CREATE_UVSPHERE.md) §3). With two bands, BMesh's merge takes 4
+times as long for each doubling of the columns, from 30 ms at 2000 to 1.9 s at 16,000,
+and nearly all of that is the lookup.
 
 ---
 

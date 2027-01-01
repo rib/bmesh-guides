@@ -1526,18 +1526,18 @@ its Euler-operator core:
     **equirectangular** UV unwrap (longitude → `u`, latitude → `v`). Purely
     constructive — no preconditions, never fails; **appends** to whatever the mesh
     holds. Covers the lattice + pole layout and the longitude convention (§2.1),
-    the sweep-vs-direct build and the internal own-vertex merge (§2.2 / §3), the
-    final-pass transform (§2.3), the quad-band + pole-fan construction and outward
+    the sweep step by step (§2.2), the merge distance, its survivors, and where it
+    joins too much or leaves the seam open (§3.1), the final-pass transform (§2.3),
+    the quad-band + pole-fan construction and outward
     winding (§3), the equirectangular `calc_uvs` unwrap (§4), the count deltas
     (`ΔV = u·(v−1)+2`, `ΔE = u·(2v−1)`, `ΔF = u·v`, χ = 2; the bicone at `v = 2`,
     §6), the edge-case taxonomy (segment clamp, low-count degeneracies,
     `radius = 0` collapse, negative `radius`, §7), and the equivalence / A/B
-    contract including the `verts.out` don't-care slot-order note (§8). The closed,
+    contract including the order in storage (§8). The closed,
     multi-ring elaboration of the two-ring [`CREATE_CONE.md`](operators/CREATE_CONE.md)
-    (both ends collapsed to a pole, unconditionally); stands on the face-create
-    primitive ([`BMESH_API.md`](BMESH_API.md) §3 "Creation and deletion") plus, in
-    the reference operator, the edge-extrude / rotate / vertex-merge passes a
-    direct build can skip.
+    (both ends are poles); stands on edge-only extrude
+    ([`EXTRUDE.md`](operators/EXTRUDE.md) §10), [`ROTATE.md`](operators/ROTATE.md) and
+    [`REMOVE_DOUBLES.md`](operators/REMOVE_DOUBLES.md).
 
 68. **[`CREATE_ICOSPHERE.md`](operators/CREATE_ICOSPHERE.md)** — the
     **create-icosphere** operation: BMesh's **geodesic** sphere primitive
