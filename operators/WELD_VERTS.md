@@ -40,7 +40,7 @@ map.
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `targetmap` | vert → vert map | (required) | Each entry `(v_src → v_tar)` means "weld `v_src` onto `v_tar`": `v_src` is removed and its incidence is transferred to `v_tar`. A vert that appears only as a *value* (a target, never a key) survives untouched. A vert in neither position is left alone entirely. |
+| `targetmap` | vert → vert map | (required) | Each entry `(v_src → v_tar)` means "weld `v_src` onto `v_tar`": `v_src` is removed and its incidence is transferred to `v_tar`. If several entries have the same key, only one of them is used (§1.1). A vert that appears only as a *value* (a target, never a key) survives untouched. A vert in neither position is left alone entirely. |
 | `use_centroid` | bool | `false` | When set, each surviving target is moved to the **centroid** of itself and all the sources that map to it, before any topology surgery. When clear, the target keeps its own position and the sources simply vanish onto it. |
 
 The operator emits no topology output buffer in the cut this document covers;
@@ -57,10 +57,18 @@ The two sets should be disjoint in well-formed input — see §7 for what happen
 is *both* a key and a value (a chained map). The operator does **not** resolve chains by a
 transitive map lookup; each lookup is direct-once. (The edge pass can apply the lookup again
 to an edge that it made itself, and so carry the edge along a chain. The face rebuild does
-not. See §5.1.1 and §7.) Each key maps to exactly one value (the map is single-valued on
-keys). Remove-doubles can find two values for one key, and chooses one before the weld
-([`REMOVE_DOUBLES.md`](REMOVE_DOUBLES.md) §3). Many keys may share one value (many
-sources welding onto one survivor — the centroid-cluster case).
+not. See §5.1.1 and §7.) Many keys may share one value (many sources welding onto one
+survivor — the centroid-cluster case).
+
+A key can also have several values, one for each entry that names it. The weld uses one of
+them for the whole operation and ignores the others. Which one depends on the places of the
+key's entries and on the number of entries in the map; it is not always the last. The rule is
+in [`FIND_DOUBLES.md`](FIND_DOUBLES.md) §6.1, with entries counted in the order in which they
+are put into the map. Choose the value before §3. An ignored value gets no flags, edges or
+faces from the key and does not count in a centroid. The value used can be the key itself or
+another key, and §7 then applies. A BMesh build with assertions reports a repeated key. It then
+stops if it is set to abort on a failed assertion, which is Blender's default for such builds,
+and otherwise goes on. A build without assertions does not check.
 
 ---
 
@@ -99,7 +107,7 @@ because it depends on how much of the welded vert's neighbourhood already
 coincided with the target's. The deltas are best understood per-element-class
 (§3–§5):
 
-- every source vert is removed: **−(number of map keys) V**;
+- every source vert is removed: **−(number of different map keys) V**;
 - edges spanning a source and its own target collapse and are removed;
 - edges spanning a source and a *third* vert are re-pointed, and merge away if
   the target already had that edge;
@@ -725,9 +733,10 @@ Cases worth calling out because they are easy to get wrong:
   substitutes once per corner (§5.2), so a face that had a corner at `a` goes with `b`.
   Topology, slots and flags are fixed by the map and by how the mesh is stored, free slots
   and the room in the edge pool included (§5.1.1). The order of the pairs in the map has no
-  effect. With `use_centroid`, the position of `c` is not fixed in BMesh, and §3.3 says which
-  one to use. Callers that want `a` and `b` both at `c` must map both to `c`. Find-doubles
-  does so unless its input lists a vert twice ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §6.1).
+  effect, unless a key has several values (§1.1). With `use_centroid`, the position of `c` is
+  not fixed in BMesh, and §3.3 says which one to use. Callers that want `a` and `b` both at `c`
+  must map both to `c`. Find-doubles does so unless its input lists a vert twice
+  ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §6.1).
 
   Concretely, take the `pentagon` (corner ring `0-1-2-3-4`, ring edges
   `{0,1},{1,2},{2,3},{3,4},{4,0}`) under the chained map **`{0 → 1, 1 → 2}`** —
@@ -874,7 +883,9 @@ Cases worth calling out because they are easy to get wrong:
 
 ```rust
 fn weld_verts(mesh: &mut Mesh, params: WeldVertsParams) {
-    let map = &params.targetmap; // v_src -> v_tar
+    // v_src -> v_tar. Reads the entries in the order they were put in, and keeps
+    // one value for each key (§1.1).
+    let map = &one_value_per_key(&params.targetmap);
 
     // §3 — Phase A: mark sources, merge flags, resolve centroid positions.
     let mut clusters: Map<VertRef, Vec<VertRef>> = Map::new();
@@ -1099,6 +1110,11 @@ Strong A/B cases to cover (building on
 - **Duplicate-face outcome.** Welding so two faces' rebuilt rings coincide —
   pins §5.3 duplicate adoption (the pre-existing face is kept, the rebuilt
   duplicate dropped).
+
+- **A key with several values.** Maps in which the last value is not the one used (§1.1): two
+  and three values of one key, two such keys in one map, a key on a face with `use_centroid`,
+  and maps where the value used is the key itself or another key. An edge at the key shows
+  which value was used.
 
 - **`use_centroid` true vs false contrast.** Same fixture and map, toggling
   `use_centroid`: the survivor position differs (midpoint vs target-position)

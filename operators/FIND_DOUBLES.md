@@ -537,10 +537,12 @@ matters: with the same row along `-x`, `[a, b, b]` starts from `b` and gives `a 
 they are different nodes of the tree (§3.1). The copies can then go to different clusters,
 and the map holds two entries with one key and different values. One copy can also survive its
 cluster while the other is merged elsewhere, which makes a chain. Find-doubles emits both
-entries. Remove-doubles welds with one of them, chosen as follows:
+entries. The weld uses one of them, in remove-doubles and for any other map in which a key has
+several values ([`WELD_VERTS.md`](WELD_VERTS.md) §1.1). It is chosen as follows:
 
-- Go through the entries in input order. Keep the values of each key in a list, and put each new
-  value at the front.
+- Go through the entries in the order in which they are put into the weld's map. In
+  remove-doubles that is the input order of their keys. Keep the values of each key in a list,
+  and put each new value at the front.
 - After entry 4, 9, 13, 28, 51, 99, 193, 391, 774, 1540, 3075, 6157, 12309, 24579, 49153, 98326,
   196611, 393232, 786438, 1572877, 3145740, 6291463, 12582945, 25165851, 50331660 or 100663318
   has been put in, reverse every list. Entries are counted from 1, and every one counts,
@@ -553,7 +555,7 @@ of 4 to 8 entries the value of entry 3 is used, in one of 9 to 12 that of entry 
 13 to 27 that of entry 3 again.
 
 If the output of find-doubles goes to a separate weld instead, the choice is not fixed. BMesh
-then copies the entries in an order that depends on memory addresses.
+then copies the entries into the weld's map in an order that depends on memory addresses.
 
 **In the connected mode** a flood can claim only the first copy of a vert. The slot of a later
 copy stays empty, unless the vert is a keep-vert. So no vert maps onto itself, and none has two

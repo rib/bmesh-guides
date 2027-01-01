@@ -196,11 +196,11 @@ This matters for parity in two ways:
 - **The same omission rule applies.** Because the arrows come from the same
   emission pass ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §6), survivors and lone
   verts are not keys, and the map is flat as long as `verts` lists no vert twice. With a
-  repeat, the map can hold `v → v`, a chain, or two entries with one key
+  repeat, the map can hold `v → v`, a chain, or several entries with one key
   ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §6.1). Do not remove repeats from the input, and keep
-  `v → v` and chains in the map. If a key has two values, choose one by the rule given there,
-  over the full list of entries, before the weld, which takes one value per key. §5 says what
-  the weld makes of the map.
+  `v → v` and chains in the map. If a key has several entries, pass them all on, in input
+  order. The weld chooses one ([`WELD_VERTS.md`](WELD_VERTS.md) §1.1), and its choice depends on
+  the number of entries, so leave none out. §5 says what the weld makes of the map.
 
 A reasonable Rust shape (illustrative — the clustering body is find-doubles',
 not repeated here):
@@ -212,8 +212,8 @@ fn remove_doubles(mesh: &mut Mesh, params: RemoveDoublesParams) {
 
     // Run find-doubles' clustering (FIND_DOUBLES.md §3/§4/§4.4/§6),
     // but route each emitted arrow straight into the weld's input map
-    // instead of an output slot. If the map gets two values for one key,
-    // it keeps the one chosen by FIND_DOUBLES.md §6.1 over all entries.
+    // instead of an output slot. Every entry goes in, in input order, also
+    // one whose key is there already: the weld chooses (WELD_VERTS.md §1.1).
     // The clustering is byte-for-byte the same routine find_doubles()
     // uses — with the protected set EMPTY, because remove-doubles has no
     // keep_verts input (§1.1).
