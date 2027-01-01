@@ -1,22 +1,21 @@
 # Bisect edges
 
-This document describes the **bisect-edges** operation: BMesh's "split each
-named edge at evenly-spaced points, and *only* that" tool. Hand it a list of
-edges and a cut count, and it inserts `cuts` evenly-spaced midpoint verts on
-each named edge — and stops there. Every face that bordered a cut edge is left
-as an `(n + cuts)`-gon with the fresh midpoints sitting as flat (180°) corners
-on its rim: bisect-edges performs **no per-face re-split**.
+Bisect-edges cuts each edge of a list at `cuts` evenly spaced points and splits no
+face. A face keeps its identity and gains one corner per cut on each of its edges: an
+`n`-gon with `k` of its edges cut becomes an `(n + k·cuts)`-gon (§4). A new corner is
+flat (180°) if its cut lies strictly inside an edge of nonzero length, as evenly spaced
+cuts do. `edge_percents` can also place a cut on an end of the edge, which leaves a piece
+of zero length, or beyond an end, where the rim doubles back along the edge's line (§3.1).
 
-That single restriction is the whole story. Bisect-edges is exactly the
+Bisect-edges is exactly the
 **per-edge midpoint phase** of [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3 (and
 §3.3 for multi-cut) with the per-face pattern dispatch (§4–§7 of that guide)
 removed entirely. It is *not* "subdivide with the re-split gates off": even with
-`use_single_edge` and `use_grid_fill` both off, subdivide-edges still runs an
-unconditional two-cut-edges-per-face connect (it joins the two midpoints across
-any face that happens to have exactly two cut edges). Bisect-edges runs **no**
-such connect for any face under any configuration — a face with two, three, or
-four cut edges keeps every midpoint dangling. This is the operator's defining
-contrast and the reason it needs its own oracle for parity testing (§8).
+`use_single_edge` and `use_grid_fill` both off, subdivide-edges still runs a
+two-cut-edges-per-face connect ([`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §4.3), and
+it still splits a quad with three cut edges (§5.3 there). Bisect-edges connects nothing
+in any face, whatever its number of cut edges. It therefore needs its own oracle for
+parity testing (§8).
 
 Because it only ever calls the split-edge-make-vert Euler operator and never
 the split-face-make-edge one, bisect-edges introduces no interior edges and no
@@ -50,11 +49,18 @@ The operator emits one output buffer:
   contributes two verts and three edges.
 
 The slot holds no input vert, no edge that was not cut and no face, although its
-declared type admits faces. At `cuts = 0` it is empty. The verts come in the mesh's
-vertex iteration order and the edges in its edge iteration order. The new elements were
-created in list order (§3), so the list can change the order within each group.
-Consumers may treat the slot as a set
-([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)).
+declared type admits faces. At `cuts = 0` it is empty, and each element is in it once.
+
+The order is part of the result: all verts first, then all edges, each kind in the mesh's
+storage order after the last cut ([`../BMESH.md`](../BMESH.md) §3, *Storage order*). It is
+neither the order of `edges` nor the order of the cuts. On a mesh with no free slots the
+new elements do come in the order they were made, after every older one. With free slots
+the first new vert or edge takes the slot freed last, and a new edge can come before an
+input edge. The order of `edges` fixes which new element is made first (§3)
+and so which slot it takes, but the slot alone decides its place in the output.
+
+For example, let vert slots 2, 7, 3 and 8 be freed in that order. Cutting four edges once
+makes verts in slots 8, 3, 7 and 2, in that order, and the output lists 2, 3, 7, 8.
 
 There is no `geom_inner.out` and no `geom.out`: bisect-edges creates no interior
 geometry and re-splits no face. Subdivide-edges emits all three.
@@ -338,11 +344,12 @@ Two bisect-edges implementations are compatible if, for every `(edges, cuts)`
 tuple (and `edge_percents` map) and every input mesh, the post-bisect meshes are
 **isomorphic per [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
 
-- **Element-identity reshuffling.** Which half of a split edge keeps the
-  "original" edge's identity, and the iteration order of `geom_split.out`,
-  depend on split order; the canonical comparison is tolerant of edge/vert
-  identity reshuffling. What is pinned is the *set* of midpoint verts (their
-  positions) and the loop-cycle incidence of every face after the cuts.
+- **Element identity.** The canonical comparison does not see which piece of a cut
+  edge keeps the input edge's handle. It compares the positions of the cut verts and
+  the loop cycle of every face. The handle is still fixed (§3.1), and so are each
+  element's slot and the order of `geom_split.out` (§1). Compare the output as a list,
+  by slot, on a mesh with free vert and edge slots. Without free slots, a list with the
+  new elements in creation order passes too.
 - **Floating-point determinism on midpoint positions.** Each midpoint is a
   single chord lerp at its cut parameter; for the default `t = 0.5` (and any
   fixed `edge_percents` value) the result is bit-stable up to the canonical
@@ -355,25 +362,28 @@ tuple (and `edge_percents` map) and every input mesh, the post-bisect meshes are
   (e.g. by leaving subdivide's two-edge fallback enabled) would show a higher
   face count and fail.
 
-**Oracle requirement (FFI).** Because subdivide-edges runs an unconditional
-two-cut-edges-per-face connect even with its re-split gates off (see this
-chapter's introduction and §7), the
-existing `subdivide_edges` FFI cannot serve as a faithful bisect-edges oracle
-for any fixture whose touched faces carry two or more cut edges. The A/B oracle
-must call BMesh's dedicated `bisect_edges` BMOP directly (a `bms_bisect_edges`
-shim). They *do* coincide for the strict one-cut-edge-per-face configuration
-(neither the fallback nor any pattern fires), but the parity-meaningful cases —
-two/three/four cut edges on a face — diverge, so the dedicated oracle is
-required.
+**Oracle requirement (FFI).** Call BMesh's own `bisect_edges` operator (the
+`bms_bisect_edges` shims). Subdivide-edges with `use_single_edge` and `use_grid_fill` off
+is no substitute, because it still splits some faces. With `quad_corner_type` at
+`STRAIGHT_CUT` and `cuts ≥ 1`:
+
+| Cut edges on the face | Subdivide-edges with both flags off |
+|---|---|
+| one, any face | one face, as bisect-edges leaves it |
+| two, any face | split by the two-edge fallback, unless its guard or its precondition stops it ([`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §4.3) |
+| three, on a quad | split by a pattern that no flag turns off ([`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §5.3) |
+| all three of a triangle, all four of a quad | one face, as bisect-edges leaves it |
+| three or more, on a face with five or more corners | one face, as bisect-edges leaves it |
+
+The two operators also differ in the edges they cut: an edge listed twice is cut once by
+subdivide-edges and twice here (§3).
 
 Strong A/B cases to cover (building on the fixtures in
 `bmesh-compat-tests/src/fixtures.rs`), each pinning `ΔF = 0`:
 
 - **Quad, one edge bisected.** `quad` fixture, one perimeter edge. Pins the §3
   single-cut split with the face left as a flat-cornered pentagon: V 5 / E 5 /
-  **F 1**. (This is the one case that also matches subdivide-edges-with-gates-off,
-  so it doubles as a cross-check that the dedicated oracle agrees with subdivide
-  where they should.)
+  **F 1**. Subdivide-edges with both flags off gives the same mesh.
 - **Quad, two adjacent edges bisected.** `quad` fixture, edges `{0,1}` and
   `{1,2}`. The discriminating case: bisect leaves a hexagon (V 6 / E 6 / **F
   1**), whereas subdivide-with-gates-off would connect the two midpoints and
@@ -408,6 +418,7 @@ For an input of `E` cut edges at `cuts = N`:
   re-split, so it avoids the O(`P`) touched-face-perimeter term subdivide-edges
   pays ([`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §10). Its total cost is
   O(`E · N`) — linear in the number of cuts alone.
+- **Output list:** Sorting an output of `K` elements by slot adds O(`K log K`) (§1).
 
 No search, no heap, no fixed-point iteration: a single forward pass over the
 edge list. Persistent allocations are just the output buffer.

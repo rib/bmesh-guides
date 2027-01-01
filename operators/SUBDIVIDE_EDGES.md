@@ -87,9 +87,10 @@ plus a per-face pattern dispatcher.
 | `use_sphere` | bool | `false` | Project every vert the operator makes, and both ends of every input edge, onto the sphere of radius `smooth` about the origin (for spherical primitive construction). Separate parity row (§9.4). |
 | `use_smooth_even` | bool | `false` | Maintain an even offset when smoothing (§9.1). No effect when `smooth = 0`. |
 
-The operator emits three output buffers. Each is the set of elements
-carrying one of three internal marks the operator stamps as it works; the
-marks **overlap**, and `geom.out` is their union. Getting the partition
+The operator emits three output buffers. Each lists the elements that carry
+certain internal marks when the operator ends, in the order given at the end
+of this section. The marks **overlap**, and `geom.out` lists every element
+that has any of them. Getting the partition
 right matters — an implementor re-deriving these buffers must reproduce
 *which mark each created element gets*, not infer the buffers from a
 "created vs. untouched" reading. The rules below are stated per mark; the
@@ -197,10 +198,54 @@ worked cardinalities in §1.1 pin them.
 > *template* face's mark diverges on the fourth; one that records a face before
 > testing `use_only_quads` diverges on the fifth.
 
-Like the dissolve family's `region.out`, these are operator-framework
-plumbing for selection flush; downstream consumers may treat them as
-sets, not ordered lists (per
-[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)).
+**Order of the three lists.** Each list has its verts first, then its edges, then its
+faces. Each kind is in the mesh's storage order once the last face has been split
+([`../BMESH.md`](../BMESH.md) §3, *Storage order*), and no element is listed twice. An
+element in two lists comes at its place in both. The order of making does not show: on a
+mesh with free slots the first new element takes the slot freed last, so a rim vert made
+late can come before one made early, a connecting edge before the input edges, and a grid
+fill's new face before the face it was split from.
+
+An implementation that gathers the elements as it makes them can sort each kind by slot at
+the end. This operator deletes no vert, edge or face, so a slot does not change hands on
+the way.
+
+For example, take a mesh whose face slots 0, 1 and 2 are free, freed in the order 1, 0, 2,
+and whose only face is a quad in slot 3. Cut all four edges once with `use_grid_fill` on.
+The quad keeps slot 3 and the fill makes faces in slots 2, 0 and 1, in that order.
+`geom_inner.out` lists faces 0, 1, 2 and `geom.out` lists 0, 1, 2, 3.
+
+**`cuts = 0`.** No edge is cut, so `geom_split.out` and `geom_inner.out` are empty.
+`geom.out` is not. The re-split mark is stamped before the first cut, so the list holds
+every input edge, and every face that pass one records (§4.4) just as it would for a larger
+count. Three wire edges give `geom.out = {0 verts, 3 edges, 0 faces}`. A quad with one
+input edge gives `{0 verts, 1 edge, 1 face}`.
+
+No face is split either, except a quad that matches `PATH` or `INNERVERT`: one with exactly
+two input edges, which meet at a corner. Their templates end with a connect that needs no
+cut. In the labels of §9.5.3.6, where the input edges meet at `v1`:
+
+| Type | Connect, first-named vert first | Source face keeps | New face |
+|---|---|---|---|
+| `PATH` | `v0 — v2` | `{v0, v1, v2}` | `{v0, v2, v3}` |
+| `INNERVERT` | `v1 — v3` | `{v1, v2, v3}` | `{v0, v1, v3}` |
+
+The connect is targeted per §7.0. The new edge stores the first-named vert first. Neither it
+nor the new face is in any list, and the source face is in `geom.out` as a recorded face.
+Under `FAN` and `STRAIGHT_CUT` that quad stays whole. Every other face stays whole under
+all four types, however many input edges it has and whatever the flags.
+
+The mesh can also change because the ends of each input edge are displaced at any `cuts`
+(§9.0):
+
+- `use_sphere` moves them onto the sphere of radius `smooth`.
+- `fractal` displaces them as in §9.2.3.3, after `use_sphere` if both are on. `along_normal`
+  and `seed` act through it as at any other count.
+- `smooth` without `use_sphere` leaves them in place up to rounding, and `along_normal`
+  without `fractal` does nothing.
+
+The last input edge in mesh edge order decides where a shared end goes (§9.0). A vert on
+no input edge stays where it is. `geom.out` does not list the moved verts.
 
 ### 1.1 Worked slot cardinalities (the pinned oracle)
 
@@ -3112,8 +3157,9 @@ Two subdivide-edges implementations are compatible if, for every
 [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
 
 - **Fragment-face identity.** The canonical comparison ignores which fragment
-  of a re-split face keeps the original face's handle, and the order of the
-  output buffers. It compares the set of fragments (their corner rings) and the
+  of a re-split face keeps the original face's handle, and does not look at the
+  output buffers. Compare those as lists, by slot, on a mesh with free vert, edge
+  and face slots (§1). The canonical comparison compares the set of fragments (their corner rings) and the
   midpoint and inner vert positions. The kept fragment is still determined by
   the face's first corner and the split order, and a caller can see it: it is
   the fragment missing from a grid fill's `geom_inner.out`, and the one that
@@ -5808,7 +5854,8 @@ scaffolds drive it on (standard subdivide).
 ##### 9.5.3.6 Two-adjacent-edge quad — `INNERVERT`, `PATH` and `FAN`
 
 These three corner types (§5.2) use one template each at every cut count. The rules
-below hold for `N ≥ 1`; §5.2.2 to §5.2.4 are the case `N = 1`.
+below hold for `N ≥ 1`; §5.2.2 to §5.2.4 are the case `N = 1`. At `cuts = 0`, `PATH` and
+`INNERVERT` still lay one connect each (§1).
 
 Label the quad `v0, v1, v2, v3` in loop order with the shared corner at `v1`, so the
 cut edges are `v0–v1` and `v1–v2`. Only one rotation of the corners puts the two cut
@@ -6087,6 +6134,7 @@ perimeter `P`, with the passes numbered per §4.4:
   constant factor of the minimisation.
 - **Attribute interpolation:** one two-source blend per new vert, and one per
   corner created by an edge cut. A connect copies its corner data.
+- **Output lists:** Sorting an output of `K` elements by slot adds O(`K log K`) (§1).
 
 Total: O(`E · cuts + P + connects · fan · ring`), which on ordinary manifold
 input is linear in the size of the cut region. Note what the shape of the

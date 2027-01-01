@@ -38,9 +38,9 @@ split-edge-make-vert and split-face-make-edge Euler operators, exposed as
 
 | Slot | Direction | Type | Default | Meaning |
 |---|---|---|---|---|
-| `edges` | in | edge set | (required) | The edge selection to flank. Typically a connected edge loop, but any edge subset is accepted; the operator works on whatever transverse junctions the selection creates (§3.1). |
+| `edges` | in | edge list | (required) | The edge selection to flank. Typically a connected edge loop, but any edge subset is accepted; the operator works on whatever transverse junctions the selection creates (§3.1). Its order fixes the order of the cuts (§3.2). |
 | `use_cap_endpoint` | in | bool | `false` | Controls what happens at the **open ends** of the selection. When `true`, the parallel rails are carried around the endpoint, capping the loop with a short connecting edge. When `false`, the endpoint is left open — the rails stop at the junction, and every cut without a rail is healed, on wire edges in the middle of the selection too (§5). |
-| `edges.out` | out | edge set | — | The set of **new** edges created by the operator — the segments that make up the inserted parallel rails (and, when `use_cap_endpoint`, the cap edges). This is the operator's only output buffer; it is framework plumbing for selection flush, and downstream consumers may treat it as a set, not an ordered list (per [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)). |
+| `edges.out` | out | edge list | — | The segments of the inserted rails and, when `use_cap_endpoint`, the cap edges, each once and in storage order (§3.5). This is the operator's only output buffer. |
 
 There is **no cut-count slot.** A single invocation inserts exactly **one
 parallel rail on each flanked side** of the selection. The editor's "number of
@@ -58,37 +58,34 @@ introduction: the operator changes topology only and places every new vert at
 
 ## 2. The structural picture
 
-The cleanest case is a straight run of selected edges cutting across a strip of
-quads. Below, the selected edges are the **interior horizontal** edges of a 3×3
-grid's middle row (drawn `=`); offset-edge-loops drops a parallel rail just above
-and just below that row.
-
-In the AFTER picture the two new rails are drawn as `·` rows immediately above
-and below the selected `o===o` row — but that vertical gap is **only for
-legibility**. Every new rail vert is *coincident* with the selection vert
-directly beside it (`t = 1.0`, §3.3); the rails truly sit **on top of** the
-selection row until a later edge-slide pushes them apart. Read each `·` as
-sitting on the `o` it is drawn next to.
+Take a 3×3 grid of quads, which has four rows of four verts, and select the three
+edges of one interior row (drawn `=`). The operator lays one rail on each side of the row.
+Each rail has four verts, one on each vert of the row, and three segments.
 
 ```
-   BEFORE (selected edges marked =):        AFTER (two coincident rails, · = new verts):
+   before, = selected:             after, · = new vert:
 
-   o---o---o---o                            o---o---o---o
-   |   |   |   |                            |   |   |   |
-   o---o---o---o                            o---o---o---o
-   ‖ = ‖ = ‖ = ‖   <- selected row          ·=·=·=·=·=·=·   <- upper rail (coincident w/ selection row)
-   o===o===o===o                            o===o===o===o   <- selected edges (unchanged identity, same row)
-   |   |   |   |                            ·=·=·=·=·=·=·   <- lower rail (coincident w/ selection row)
-   o---o---o---o                            o---o---o---o
-                                            |   |   |   |
-                                            o---o---o---o
+   o---o---o---o                   o---o---o---o
+   |   |   |   |                   |   |   |   |
+   o---o---o---o                   o---o---o---o
+   |   |   |   |                   |   |   |   |
+   |   |   |   |                   ·---·---·---·   <- upper rail
+   |   |   |   |                   |   |   |   |
+   o===o===o===o                   o===o===o===o   <- the selected row
+   |   |   |   |                   |   |   |   |
+   |   |   |   |                   ·---·---·---·   <- lower rail
+   |   |   |   |                   |   |   |   |
+   o---o---o---o                   o---o---o---o
 ```
 
-(The `·` rails and the `o===o` selection row above are drawn on three separate
-text lines, but all three lie in the same place, to within the rounding of §3.3:
-each `·` lands on the `o` it flanks. The split is topology-only, no displacement.)
+Only the drawing separates the rails from the row. Each `·` lies on the `o` of the row
+that it is joined to, to within the rounding of §3.3.
 
-Each **transverse** edge — a `|`/`‖` edge that *crosses* the selected run, i.e. an
+The row has two untagged edges at each of its four verts, so there are 8 cuts. Each of the
+6 quads beside the row is split once. By §4, the 16 verts, 24 edges and 9 faces become 24
+verts, 38 edges and 15 faces.
+
+Each **transverse** edge — a `|` edge that *crosses* the selected run, i.e. an
 untagged edge incident to a vert that the selection also touches — is split at each
 end that lies on the selection, dropping a new vert (`·`) onto it there. The faces
 those transverse edges border are then re-split so the new verts are joined into a
@@ -261,7 +258,8 @@ for vert in mixed_verts {
 }
 ```
 
-A corner's `edge` runs from it to the next corner of the face. `output` is a set.
+A corner's `edge` runs from it to the next corner of the face. An edge is in `output`
+once, however often it is inserted.
 
 **Which edge a split uses.** `split_face` is the mid-level face split, and it returns
 the splitting edge. It is called with the reuse flag set, so an edge that already
@@ -307,15 +305,22 @@ the selection, so both were cut and both neighbours of `l` are new. The split ru
 `l.prev` to `l.next` and cuts the corner off. This happens on the outer side of a turn
 in the row and round the end of a row.
 
+Below, `f` was a quad `vert, p, o, q` before the cuts. With `l.next` on the edge to `p` and
+`l.prev` on the edge to `q` it has six corners. The input face keeps the triangle
+`l.prev, vert, l.next`, and the new face has the other five corners. A triangle has five
+corners before its first split and leaves a new face with four. Both cuts lie on `vert` and
+are drawn apart from it.
+
 ```
    before:                          after:
 
-   vert ------- l.next (new)        vert ------- l.next
-     |             |                  | input  /   |
-     |      f      |                  |     /      |
-     |             |       --->       |  /   new   |
-   l.prev -------- o                l.prev ------- o
-   (new)
+   vert -- l.next ---- p            vert -- l.next ---- p
+     |                 |              | input /         |
+     |                 |              |     /           |
+   l.prev      f       |    --->    l.prev     new      |
+     |                 |              |                 |
+     |                 |              |                 |
+     q --------------- o              q --------------- o
 ```
 
 **Case B: the row runs along a side of the face.** Name the side's verts `r0, r1, …,
@@ -461,10 +466,26 @@ and makes the split.
 
 ### 3.5 Output
 
-The new edges tagged across §3.4 (and the cap edges of §5, when capping) are
-collected into `edges.out`. These are exactly the rail segments — the inserted
-parallel-loop edges. No verts or faces are reported in the output buffer; the
-new verts are reachable from the new edges.
+`edges.out` lists the edges that the splits of §3.4 put in `output`: the rail segments,
+and the cap edges when capping. An edge that two splits share is listed once. The edges
+that the cuts of §3.3 made are not listed, and no vert or face is. The new verts are
+reachable from the new edges.
+
+**Order.** The list is in the mesh's edge storage order when the operator returns, after
+the cleanup of §5 ([`../BMESH.md`](../BMESH.md) §3, *Storage order*). It does not follow
+the order in which the rails were laid, and the order of `edges` matters only through the
+slots that the new edges take. The two orders agree on a mesh with no free edge slots in
+which no split has `k > 1`. They can differ
+
+- if the mesh had free edge slots, since the first new edge takes the one freed last;
+- after a split with `k > 1`, even in a mesh that had none. Its temporary copy of the face
+  frees one edge slot per corner
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3.2). A later split with
+  `k = 1` takes the slot freed last. One with `k > 1` first puts its own temporary copy in
+  the free slots, and its rail takes the slots that come next.
+
+The cleanup removes no listed edge. It frees the slots of the short pieces it removes
+(§5.2), and no edge is made after that.
 
 ---
 
@@ -784,12 +805,12 @@ Two offset-edge-loops implementations are compatible if, for every
 `(edges, use_cap_endpoint)` pair and every input mesh, the post-offset meshes are
 **isomorphic per [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
 
-- **Element-identity reshuffling.** Which half of each split edge keeps the
-  original identity, which side of a face split is the "new" face, and the
-  iteration order of `edges.out` all depend on split order and are tolerated by
-  the canonical comparison. The side that keeps the input face still shows in the
-  face selection, and the order of the cuts in the new verts' hidden flags (§3.3,
-  §3.4). Compare those directly. What is pinned is the **incidence**: the set of rail
+- **Element identity.** The canonical comparison does not see which half of each
+  split edge keeps the input edge's handle, or which side of a face split is the "new"
+  face. The side that keeps the input face still shows in the face selection, and the
+  order of the cuts in the new verts' hidden flags (§3.3, §3.4). `edges.out` has a fixed
+  order too (§3.5). Compare those directly, the output as a list, by slot, on a mesh with
+  free edge slots. What the canonical comparison pins is the **incidence**: the set of rail
   verts (each coincident with its selection vert), the rail edges' connectivity,
   and every touched face's loop-cycle membership after the splits.
 - **Coincident placement.** A cut vert lands at `t = 1.0` on its host edge, on top
@@ -887,6 +908,7 @@ For a selection of `E` edges touching `V` candidate verts, of which `M` are mixe
   at most one join. A join on a short piece with `r` corners compares at most `r²` pairs
   of faces if it searches the listed faces only. That gives the same result, because every
   double is on the list (§5.3). A comparison stops at the first edge that differs.
+- **Output list:** Sorting an output of `K` elements by slot adds O(`K log K`) (§3.5).
 
 No global search and no fixed-point iteration: a constant number of forward
 passes over the selection's local neighbourhood. Persistent allocations are the
@@ -903,7 +925,7 @@ fragments ([`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md)), and each rail vert is a
 its transverse halves back into the original transverse edge
 ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md)). Because the operator only ever splits
 (never welds, except the §5 cap cleanup which is itself a dissolve), removing the
-`edges.out` set and the coincident verts they bound restores the original mesh, with two
+edges of `edges.out` and the coincident verts they bound restores the original mesh, with two
 exceptions. With `use_cap_endpoint = true` the cuts on wire edges bound no edge of
 `edges.out` and must be dissolved as well. With `false`, a duplicate face that the
 cleanup deleted (§5.3) does not come back. No face is ever merged
