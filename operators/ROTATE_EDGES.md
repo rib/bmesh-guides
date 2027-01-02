@@ -101,11 +101,12 @@ and right of a–c.*
 For a **set** of edges, the operator applies this surgery once per eligible
 edge. The interesting structure is *between* the rotations:
 
-- **Disjoint case** (no two input edges share a face). Rotating one edge cannot
-  change the faces beside another, so the diagonal each edge would move to is
-  fixed up front. Whether it may move there can still depend on which edges
-  rotated before it. The operator takes a single straight pass in input order
-  (§4.1).
+- **Disjoint case** (no two input edges with two faces share one). Rotating one
+  edge does not change the faces beside another that has two faces, so the
+  diagonal each such edge would move to is fixed up front. Whether it may move
+  there can still depend on which edges rotated before it. The operator takes a
+  single straight pass in input order (§4.1, with the exception for an edge with
+  four or more faces).
 
 - **Shared-face case** (two or more input edges flank the same face).
   Rotating one edge re-shapes a face that another input edge also borders,
@@ -118,17 +119,19 @@ What the new edge, the two faces and their corners inherit, and how a pair of
 faces wound against each other is handled, is
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge rotate".
 
-When the two faces share only the rotated edge, a rotation changes no element
-count. One edge is killed and one created, and the two faces are replaced by two.
-The counts change only when the two faces also meet elsewhere, or did when an
-earlier join of the run failed
+When the two faces meet only at the rotated edge and neither visits a vertex twice,
+a rotation changes no element count. One edge is killed and one created, and the two
+faces are replaced by two. The counts can change when the two faces also meet
+elsewhere, when one of them visits a vertex twice, or when an earlier join of the run
+failed
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Failed join*
 and *Marks left by a join*):
 
 | Case | Vertices | Edges | Faces |
 |---|---|---|---|
-| the join also deletes `n` shared edges and the `m` vertices between them | `−m` | `−n` | 0 |
+| the join also deletes `n` edges and `m` vertices | `−m` | `−n` | 0 |
 | the join fails and leaves its wire edge | 0 | +1 | 0 |
+| the join deletes `n` other edges and `m` vertices, and its union lacks a corner that the rotation needs (§3.1) | `−m` | `−n` | −1 |
 | the join succeeds on an edge that an earlier failed join marked, and kills nothing | 0 | +1 | +2 |
 
 ---
@@ -188,6 +191,16 @@ join*). `edges.out` does not list that wire edge. In the heap sweep the edge
 keeps its tag and can enter the heap again (§4.2), and a second attempt can
 succeed.
 
+The join can also succeed and leave a face without a corner that the new diagonal
+needs, if one of the two faces visits a vertex twice
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Refused split*).
+The selected edge and both faces are then gone. One merged face and a wire edge
+stand in their place, and `edges.out` lists neither edge. The simple sweep goes on to
+the next edge. Example: `[0, 1, 2, 3, 4]` and `[1, 0, 5, 3, 4, 0, 6]` with `{0, 1}`
+selected and `use_ccw` false leave the face `[0, 5, 3, 2, 1, 6]` and the wire edge
+`{6, 4}`, and `edges.out` is empty. The other refusal there, of corners that are
+neighbours on the union, cannot arise here, because the exists guard refuses it.
+
 A failed join of two faces wound against each other also leaves one of them
 reversed. The target diagonal of an edge follows from the winding of the face on
 its radial entry, so the reversal can change the target of the other selected
@@ -221,7 +234,7 @@ multi-edge cases diverge on tight/folded geometry.
 
 The remaining two guards the single-edge primitive offers — the **beauty**
 guard (skip unless the edge is strictly longer than the new diagonal) and the
-**splice** guard (merge onto a coincident edge instead of declining) — are
+**splice** guard (reuse an edge that already joins the corners) — are
 **never enabled** by this operator, at either selection size. The guard set is
 exactly `{exists}` or `{exists, degenerate}` and nothing else. No operator in
 these guides enables beauty or splice. Beautify-fill scores its candidates with
@@ -266,6 +279,14 @@ side from `d`. When both faces are triangles, `d_a = d` and `d_c = b`. On a
 larger face the new partner is a corner that is not on `e` at all: rotating
 `{1, 2}` between quads `[0, 1, 2, 3]` and `[1, 4, 5, 2]`, with `a = 5` beside
 vertex 2, gives `b_a = 2` and `d_a = 4`.
+
+On a face that visits an arrival corner twice, the **new** partner is read at the
+face's first visit to it, which may not be the corner beside `e`. The old partner
+is always the endpoint of `e`.
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9 (*The degenerate
+check's corners*) gives the rule, examples where the choice decides the verdict,
+and the inputs for which BMesh has no result. A selection of two or more edges can
+reach both.
 
 Write `step_a` for the **new** partner's direction *into* `a`, i.e. `d_a → a`
 (the edge the post-rotation face brings to `a`). Define `step_c = d_c → c` the
@@ -384,24 +405,28 @@ Otherwise (every input edge's two faces are claimed by at most that one
 edge), the selection is **disjoint** and the operator uses the simple sweep
 (§4.1). A single-edge selection is trivially disjoint.
 
-The scan only inspects manifold edges' face pairs; a non-manifold or
-boundary input edge contributes no face claims (it cannot rotate anyway) and
-does not by itself force the shared-face strategy.
+The scan only inspects manifold edges' face pairs. A non-manifold or boundary
+input edge contributes no face claims, and does not by itself force the
+shared-face strategy. It cannot rotate as it is, but an edge with four or more
+faces can come down to two during the run (§4.1).
 
 ### 4.1 The simple sweep (disjoint selection)
 
-When no two input edges share a face, no rotation changes the faces beside
-another input edge. The operator takes a single straight pass in input-slot
-order:
+A rotation changes none of the faces beside another input edge that had two faces
+at the scan. The operator takes a single straight pass in input-slot order:
 
 ```rust
 fn rotate_edges_simple(mesh: &mut Mesh, edges: &[EdgeRef], use_ccw: bool, guards: GuardSet) {
-    for &e in edges {
+    let mut waiting: VecDeque<EdgeRef> = edges.iter().copied().collect();
+    while let Some(e) = waiting.pop_front() {
         // §3 condition 1 (manifold) folded into the eligibility check.
         if !is_rotatable(mesh, e, guards) {
             continue; // §3.1 — skip, never fail
         }
-        if let Some(e_new) = edge_rotate(mesh, e, use_ccw, guards) {
+        let rotated = edge_rotate(mesh, e, use_ccw, guards);
+        // Before another rotation can reuse a slot ("An input edge deleted" below).
+        forget_deleted_edges(mesh, &mut waiting);
+        if let Some(e_new) = rotated {
             flag_into_edges_out(mesh, e_new); // §6
         }
     }
@@ -418,6 +443,32 @@ vertices 0 to 5 at `(−1, 0, 0)`, `(1, 0, 0)`, `(0, 1, 0)`, `(0, −1, 0)`,
 `(0, 0, 1)`, `(0, 0, −1)`. Passed as `{0, 1}`, `{2, 3}`, only `{2, 3}` rotates.
 Passed as `{2, 3}`, `{0, 1}`, both do.
 
+**An input edge deleted before its turn.** An input edge with four or more faces
+claims none in the scan, so the simple sweep can change its faces. A rotation
+whose two faces both use it takes two of its faces away
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Failed join*).
+With two left, the edge can rotate on its turn, or the next such rotation deletes
+it. Example: faces `[0, 1, 2, 3]`, `[1, 0, 4, 6, 2, 3, 7, 5]`, `[8, 9, 2, 3]` and
+`[9, 8, 10, 12, 2, 3, 13, 11]`. All four use `{2, 3}`. The first two share
+`{0, 1}`, and the last two `{8, 9}`. On positions that pass the degenerate guard:
+
+- Passed as `{2, 3}`, `{0, 1}`, `{8, 9}`, the first is skipped with its four
+  faces. The other two rotate and delete it, and nothing looks at it again.
+- Passed as `{0, 1}`, `{2, 3}`, `{8, 9}`, the second has two faces on its turn. If
+  it rotates, it deletes `{8, 9}` before that edge's turn. If the degenerate guard
+  refuses it, `{8, 9}` rotates and deletes it.
+- Passed as `{0, 1}`, `{8, 9}`, `{2, 3}`, the first two delete `{2, 3}` before its
+  turn.
+
+An implementation must forget a deleted edge before its slot is reused, and go on
+without it. BMesh keeps its reference and has no defined result when the edge's
+turn comes. If the slot is free, it reads freed memory. In the last two orders
+above it then left the mesh that skipping the edge gives. If a later rotation has
+taken the slot, BMesh rotates that new edge. With the triangles `[14, 15, 16]` and
+`[14, 16, 17]` and the order `{0, 1}`, `{8, 9}`, `{14, 16}`, `{2, 3}`, the third
+rotation makes `{15, 17}` in the slot of `{2, 3}`, and the fourth turns it back to
+`{14, 16}`.
+
 Note the eligibility test runs **twice** per edge in the straightforward
 implementation: once as the `is_rotatable` pre-check, once inside
 `edge_rotate`'s own guard. This is a deliberate simplicity-over-speed
@@ -431,8 +482,8 @@ enter it again.
 
 - **Tags.** When the sweep starts, each 2-manifold input edge is tagged with its
   position in the input. Other input edges get no tag, and the sweep then treats
-  them like unselected edges. An edge loses its tag when it rotates, and the new
-  edge gets none. The exception is an edge that outlives its rotation because an
+  them like unselected edges. An edge loses its tag when it rotates or is deleted, and
+  a new edge gets none. The exception is an edge that outlives its rotation because an
   earlier join of the run marked it
   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Marks left by
   a join*). It is not tried again, but it still counts as tagged in the test of
@@ -515,16 +566,23 @@ fn drain_heap(
                     heap.insert(-squared_length(mesh, e), position);
                 }
             }
+        } else {
+            // A refused split deletes `e` and can delete others (§3.1).
+            clear_tags_of_deleted_edges(mesh, tagged);
         }
     }
     rotated
 }
 ```
 
-**A tagged edge deleted by another edge's join.** When two faces share two
-selected edges, the rotation of one can delete the other
+**A tagged edge deleted by a join.** When two faces share two selected edges, the
+rotation of one can delete the other
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Failed join*).
-The two edges share faces, so this arises only in the heap sweep.
+The selection is then in the shared-face case if the two faces are the only ones
+on both edges. An edge with four or more faces can be deleted in either sweep:
+§4.1 covers the simple one, and in the heap sweep such an edge has no tag and is
+never tried. In both sweeps an implementation must forget a deleted edge before
+its slot is reused.
 
 - If the deleted edge has already popped and been refused, the sweep goes on
   without it. Clear its tag here too, so that the next round does not seed it.
@@ -533,6 +591,15 @@ The two edges share faces, so this arises only in the heap sweep.
   `rotate_edges_selected_edge_deleted_by_another_rotation_is_dropped`, `{0, 1}`
   pops first and the degenerate guard refuses it. `{2, 3}` then rotates to
   `{4, 7}` and deletes `{0, 1}`. `edges.out` lists `{4, 7}` alone.
+- If the edge is deleted by its own rotation, whose split was refused (§3.1),
+  clear its tag too, and those of the tagged edges that its join deleted. BMesh
+  keeps its reference to the edge and looks at it again when the next round seeds
+  the heap. The slot is free then, or holds a later edge, so the result is not
+  defined. Example: `[0, 1, 2, 3, 4]`, `[1, 0, 5, 3, 4, 0, 6]` and `[2, 1, 7]`,
+  created in that order, with `{0, 1}` and `{1, 2}` selected and `use_ccw` false.
+  On positions where `{0, 1}` passes the degenerate guard and `{1, 2}` does not
+  rotate, BMesh left `[0, 5, 3, 2, 1, 6]`, `[2, 1, 7]` and the wire edge `{6, 4}`.
+  Skipping the deleted edge gives the same mesh.
 - If the deleted edge still waits in the heap, BMesh has no defined result. It
   keeps its reference to the deleted edge and reads freed memory when the edge
   pops, which crashes in practice. An implementation should clear the edge's tag

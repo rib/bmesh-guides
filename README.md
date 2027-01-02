@@ -548,7 +548,8 @@ its Euler-operator core:
     lets the neighbours of each new edge enter again, the skip-don't-fail handling
     of ineligible edges, and the `edges.out` slot. Adds **no new Euler operator** — every rotation is one
     composed face join + SFME of the single-edge primitive. Element counts change
-    only when the two faces of an edge also meet away from it (§2). Cross-links
+    only when the two faces of an edge also meet away from it or one of them visits
+    a vertex twice (§2). Cross-links
     [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §9 for the primitive
     it delegates to, [`DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) for the
     shared skip-the-ineligible discipline, and

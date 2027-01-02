@@ -3630,11 +3630,13 @@ fn edge_rotate(mesh: &mut Mesh, e: EdgeRef, ccw: bool, checks: RotateChecks) -> 
 
     // SFME from `a` to `b`, reusing the edge that already joins them: `union`
     // keeps the run a -> b, `new_face` takes b -> a. Both copy `union`'s stored
-    // normal and per-face data (J's).
-    let (at_a, at_b) = (loop_at_vert(mesh, union, apex_j), loop_at_vert(mesh, union, apex_k));
+    // normal and per-face data (J's). Each `?` leaves `union` whole in the mesh
+    // ("Refused split" below).
+    let at_a = loop_at_vert(mesh, union, apex_j)?;
+    let at_b = loop_at_vert(mesh, union, apex_k)?;
     let new_face = split_face_reusing_edge(mesh, union, at_a, at_b)?;
 
-    // False only when the diagonal already existed ("An existing diagonal" below).
+    // False only when a diagonal already existed ("An existing diagonal" below).
     if radial_count(mesh, new_edge) == 2 {
         // J's flags go to the face on the new edge's radial-entry loop
         // (`new_face`), K's to the face keeping the union's handle.
@@ -3668,6 +3670,33 @@ triangles `a` and `b` are the two apexes for either value of `ccw`, so both
 values build the same two triangles. They still differ in which face is `J`,
 which decides the outputs' first loops, stored normal and per-face data. On
 larger faces the two values also connect different corner pairs.
+
+*First visits.* `corner_beside` finds the corner of a face beside vertex `v`, on
+the side away from vertex `w`, in this order:
+
+1. Walk the face from its first loop and stop at the first loop at `v`.
+2. If the corner before that loop is `w`, return the corner after it.
+3. Otherwise, if the corner after it is `w`, return the corner before it.
+4. Otherwise there is no result.
+
+The function compares vertices, so the edge to `w` need not be `e`. On a face that
+visits `v` once, step 4 is never reached. On a face that visits `v` twice, the
+first visit may be elsewhere than beside `e`:
+
+- If it is beside `w` through an edge parallel to `e`, the corner found is the one
+  there. Example: `[0, 1, 2, 3]` and `[1, 0, 4, 1, 0, 5]`, where `e` is the second
+  face's side from its second 1 to its second 0, and a parallel edge is its first
+  side. With `ccw` false the rotation would connect 5 and 3. Beside `e` the corner
+  is 4, not 5.
+- If it is not beside `w`, step 4 is reached and the rotation is undefined, unless
+  the shape test has refused at the other end first (*Refusals* below): BMesh
+  reads through the missing corner and crashes. An implementation may use the
+  corner beside `e` instead. Example: `[0, 1, 2, 3]` and `[0, 5, 1, 0, 4, 3]` on
+  `{0, 1}` crash for both values of `ccw`, with or without exists. The second face
+  meets 0 first between 3 and 5.
+
+The split needs no such rule. The union visits no vertex twice, so it has one
+corner at `a` or none, and the same at `b`.
 
 *The new edge's data.* The new edge is created from `e` as its example
 ([`BMESH.md`](BMESH.md) §13). It takes:
@@ -3755,19 +3784,31 @@ its new face into slot 1.
 The new edge is allocated before `e` is killed, so `e`'s slot is free when the
 rotation returns. In a run of rotations on a mesh with no free edge slot, the
 first new edge goes to the end of the edges and each later one takes the slot of
-the edge rotated before it. Four cases differ. A join that also deletes a
-second shared edge leaves the slot of the edge it killed last as the most
-recently freed. A failed join frees no edge, and its wire edge keeps the slot it
-took. A rotation that reuses an edge under the splice check (below) allocates
-none. A rotation whose join kills nothing (*Marks left by a join* below) frees no
-edge slot and no face slot, so its new edge and both new faces keep the slots
-they took.
+the edge rotated before it. Five cases differ. A join that also deletes a second
+shared edge leaves the slot of the edge it killed last as the most recently freed.
+A failed join frees no edge, and its wire edge keeps the slot it took. A rotation
+that reuses an edge under the splice check (below) allocates none. A rotation
+whose join kills nothing (*Marks left by a join* below) frees no edge slot and no
+face slot, so its new edge and both new faces keep the slots they took. After a
+refused split (below) the free edge slots are those of a completed rotation, or of
+the first case if the join deleted other edges. The merged face keeps the union's
+slot, and both old faces' slots stay free, the one freed last to be taken next.
 
 *Opposite-wound inputs.* The two faces wind against each other when both their
 loops on `e` start at the same vertex. The rotation goes ahead:
 
-1. The join reverses `K` in place (§8.6), so the union winds as `J`. `K`'s
-   stored normal is not negated, and nothing reads it.
+1. The join reverses `K` in place (§8.6), so the union winds as `J`. `K`'s stored
+   normal is not negated, and nothing reads it.
+
+   If `K` runs out along an edge and straight back, §8.6 applies. BMesh reverses
+   it correctly only if `K`'s first corner is the one where the way back ends.
+   Example: `[1, 0, 3]` and `[1, 0, 2, 1, 4]` on `{0, 1}`, the second holding the
+   entry, `ccw` true, rotate to `[0, 3, 2]` and `[3, 2, 1]`. From any other first
+   corner BMesh breaks the edge's radial links. Then either the join never
+   returns, as for `[4, 1, 0, 2, 1]`, or it fails and leaves `K` reversed beside
+   the new wire edge, as for `[1, 0, 2, 4, 2, 5]`. `rotate_edges` can reach this
+   too. An implementation should reverse the face correctly, and the steps here
+   then apply.
 2. The split runs as above.
 3. The half that kept the union's handle is reversed and its stored normal, a
    copy of `J`'s, is negated. It ends wound as `K` was, with `K`'s flags. The
@@ -3798,47 +3839,131 @@ around both faces would give 0 and 4, both beside vertex 1.
 
 *Refusals.* A refusal returns `None` with the mesh unchanged. One test always
 runs. `e` must have exactly two loops, and at each endpoint of `e` the two faces
-must continue to different corners. Two triangles on the same three vertices
-fail it, and so do two faces that share the next edge as well. An edge with both
-its loops on one face fails it, whichever way the loops run, because the
-two faces compared are the same one. No wire edge is made and the face is not
-reversed. The caller then chooses any of four checks, run in this order after the shape test:
+must continue to different corners. The corners come from *First visits* above.
+The test compares the two at `e`'s first stored end, refuses if they are one
+vertex, and only then looks for the two at its second. Example: `[0, 1, 2, 3]` and
+`[1, 5, 6, 1, 0, 3]` both continue from 0 to 3, and the second face's first visit
+to 1 is not beside 0. With `e` stored as `0, 1` the rotation is refused. Stored as
+`1, 0` it crashes.
+
+Two triangles on the same three vertices fail the test, and so do two faces that
+both continue from an end of `e` along the same edge. An edge with both its loops
+on one face fails it too, whichever way the loops run, if step 4 of *First visits*
+is not reached, because the two faces compared are the same one. No wire edge is
+made and the face is not reversed.
+
+The caller chooses any of four checks, run in this order after the shape test:
 
 | Check | Effect |
 |---|---|
-| beauty | refuse unless `e` is strictly longer than the new diagonal |
+| beauty | refuse unless the squared length of `e` is greater than that of the new diagonal, both in single precision ([`operators/ROTATE_EDGES.md`](operators/ROTATE_EDGES.md) §4.2). Equal lengths are refused |
 | exists | refuse if any edge joins `a` and `b`, a wire edge included |
 | degenerate | refuse if a corner at `a` or `b` would flip or close to a sliver ([`operators/ROTATE_EDGES.md`](operators/ROTATE_EDGES.md) §3.3) |
 | splice | refuses nothing; reuses an edge that joins `a` and `b` |
 
-No check reads the winding, so an opposite-wound pair is refused in exactly the
-cases a consistently wound pair with the same corners would be. With exists and
-splice both set, exists wins.
+Each check can be set or clear by itself, which gives 16 sets. With exists and
+splice both set, exists wins. A refusal leaves no record of which check made it, so
+the order matters only where the degenerate check has no result (below): beauty or
+exists may refuse the input first.
 
-BMesh finds the corner beside an endpoint at the face's first visit to that
-endpoint, counting from the face's first loop. On a face that visits the endpoint
-twice, that visit may not be beside `e`. BMesh then has no corner to return, and its
-result is undefined.
+No check reads the winding. If both faces visit each vertex once, an
+opposite-wound pair is refused in exactly the cases a consistently wound pair with
+the same corners would be. On a face that visits a vertex twice, the winding can
+decide which corner the degenerate check reads (below).
+
+If `a` and `b` are one vertex, exists refuses, and so does beauty if `e` has
+length zero too. Otherwise the input is outside the rotation's precondition,
+because an edge's endpoints are distinct ([`BMESH_API.md`](BMESH_API.md) §3). With
+neither exists nor splice, BMesh makes an edge from the vertex to itself, and
+later walks of that vertex's disk cycle may not end. With splice it makes no edge.
+An implementation should refuse and leave the mesh unchanged.
+
+*The degenerate check's corners.* The check needs one more corner on each face:
+the neighbour of `a` in `J` away from `entry_start`, and the neighbour of `b` in
+`K` away from `entry_end`. Both come from *First visits*, so on a face that visits
+`a` or `b` twice the check may read a neighbour of the wrong visit. For `a` in
+`J`:
+
+- If the first visit is beside another visit to `entry_start`, the check uses the
+  neighbour there. Example: `[1, 0, 3]` and `F = [0, 1, 4, 0, 2, 5, 6, 2]` on
+  `{0, 1}`, `F` holding the entry, `ccw` false. Here `a` is 2 and `entry_start` is
+  0. The corner at 2 beside `e` is the last one, whose other neighbour is 6. The
+  first visit to 2 follows the second visit to 0, so the check reads 5. With 5
+  placed so that the corner flips and 6 so that it does not, the rotation is
+  refused. With the two positions traded it passes the check.
+- If the first visit is beside no visit to `entry_start`, the check has no result
+  and BMesh crashes. An implementation may read the neighbour at the visit beside
+  `e`. Example: the same rotation with `F = [0, 1, 4, 2, 5, 6, 2]`. Without the
+  degenerate check, that rotation has a defined result: its join fails.
+
+The same holds for `b` in `K`, with `entry_end` for `entry_start`. Example:
+`[1, 0, 3]` and `[0, 2, 6, 5, 2, 0, 4, 1]`, which is `F` listed backwards, with
+`ccw` true. Here `b` is 2, and the check reads 6.
 
 *An existing diagonal.* When an edge `x` already joins `a` and `b`:
 
 - **exists set:** the rotation is refused.
 - **splice set, exists clear:** `x` becomes the new diagonal and is returned. It
-  keeps its own customdata and flags. `e`'s data is lost with `e`.
+  keeps its own customdata, flags and stored ends. No edge is made, and `e`'s data
+  is lost with `e`.
 - **neither set:** a second edge is created from `e`, parallel to `x`. The split
   then looks up the edge joining `a` and `b` and finds `x`, which comes before
   the newer edge in both disk cycles. The two faces attach to `x`, which keeps
   its own data. The new edge is returned with `e`'s data and no faces.
 
+If several edges join `a` and `b`, the one used is the first that the lookup meets
+([`BMESH_API.md`](BMESH_API.md) §6), called with `a` and then `b`.
+
 Every operator below sets exists, so only a direct call reaches the last two
 cases.
 
-The last block of the pseudocode runs only if the returned edge ends with
-exactly two loops. That holds for a splice onto a wire edge. It fails for a
-splice onto an edge that already had faces, and always when neither check is
-set. Then both output faces keep the union's flags, which are `J`'s without
-selection, and an opposite-wound pair ends with both faces wound as `J`, both
-storing `J`'s normal.
+The split appends its two loops to `x` as it would to a new edge: the kept half's
+first and the new half's second, each after the radial entry, which moves onto it
+(§6.5). If `x` had the faces `x1` and `x2` with the entry on `x2`, its radial
+cycle from the entry becomes new half, `x1`, `x2`, kept half.
+
+The last block of the pseudocode runs only if the returned edge ends with exactly
+two loops. With an existing diagonal that holds for a splice onto a wire edge. It
+fails for a splice onto an edge that already had faces, and when neither check is
+set and the faces go to `x`. Then both output faces keep the union's flags, which
+are `J`'s without selection, and an opposite-wound pair ends with both faces wound
+as `J`, both storing `J`'s normal. If `J` or `K` was the mesh's active face, the
+kept half becomes active. The radial entry stays on the new half for either value
+of `ccw`.
+
+Example: the opposite-wound triangles `[0, 1, 2]` and `[0, 3, 2]` above with a wire
+edge `{1, 3}`, rotated on `{0, 2}` with `ccw` false. With splice they become
+`[3, 1, 2]` and `[0, 3, 1]`, as in the table there. With neither check they become
+`[3, 2, 1]` and `[0, 3, 1]`, both on the old edge.
+
+A join that succeeds deletes `x` if `x` has two loops, both on `J` and `K`. This
+takes a face that visits a vertex twice. What follows depends on the union:
+
+- *The union lacks a corner at `a` or `b`.* The split is refused (*Refused split*
+  below) and the call returns `None`, with or without splice. With splice there is
+  no new edge to hold the missing corner's vertex, so the vertex is deleted too if
+  all its edges were on the two faces. Example: `[1, 0, 2, 3, 5, 4]` and
+  `[0, 1, 2, 3, 1, 4, 5]` on `{0, 1}`, the second holding the entry, `ccw` false.
+  Here `x` is `{4, 5}`, and the union `[1, 2, 0, 5, 3]` has no corner at 4. With
+  neither check set vertex 4 stays, on the new wire edge `{5, 4}`. With splice it
+  is deleted.
+- *`a` and `b` are neighbours on the union*, through an edge parallel to `x`. The
+  split is refused, and the call returns `None`, with or without splice (*Refused
+  split* below).
+- *Otherwise, neither check set.* The split uses the first edge that still joins
+  `a` and `b`. That is the new one if `x` was the only other, and the rotation
+  then ends as it does without an `x`. Example: `[1, 0, 4, 1, 2, 3]` and
+  `[4, 3, 2, 0, 1]` on `{0, 1}`, the second holding the entry, `ccw` false. They
+  share `{1, 4}` and `{2, 3}` too, and `{2, 3}` is `x`. The call returns the new
+  `{2, 3}` with both faces, `[4, 3, 2, 0]` and `[3, 1, 2]`.
+- *Otherwise, splice set.* The rotation has no defined result. The join deletes
+  the edge that was to be returned, the split makes another one, and BMesh returns
+  a reference to the deleted edge. An implementation should refuse and leave the
+  mesh unchanged.
+
+A join that fails deletes nothing, so `x` stays. Example: `[1, 0, 5, 2, 3]` and
+`[3, 2, 0, 1, 4]` on `{0, 1}`, the second holding the entry, `ccw` false. Both use
+`x = {2, 3}`.
 
 *Failed join.* The join fails when the union's boundary is not one simple cycle.
 That is always so when the two faces share a vertex away from `e` that is on no
@@ -3848,10 +3973,7 @@ across both edges, because the boundary is then two cycles. If they wind
 consistently across one and against each other across the other, the boundary is
 one cycle and the join succeeds. It then also deletes the second edge, unless a
 third face uses it. Example: `[0, 1, 2, 3]` and `[1, 0, 4, 6, 2, 3, 7, 5]` on
-`{0, 1}` lose `{2, 3}` as well. If `a` and `b` are neighbours on that union, the
-split refuses after the join: the call returns `None`, leaving one merged face
-and, unless splice reused the existing edge, the new wire edge. The exists check
-refuses that case first.
+`{0, 1}` lose `{2, 3}` as well.
 
 If the second edge has a third face, or belongs to a run of shared edges, the
 deletion rule under "Face join" applies unchanged. A vertex inside the run is
@@ -3862,15 +3984,60 @@ Example: `[0, 1, 2, 3, 4]` and `[1, 0, 5, 7, 2, 3, 4, 6]` on `{0, 1}`, the
 second holding the entry, `ccw` true, lose `{2, 3}`, `{3, 4}` and vertex 3. With
 a third face `[3, 2, 8]` they lose only `{3, 4}`.
 
-A failed join is found after the new edge exists. The rotation returns `None`
-and leaves `e` and both faces in place, but the new edge stays as a wire edge
-from `a` to `b` carrying `e`'s data. If the pair was opposite-wound, `K` also
-stays reversed with its stored normal unchanged. Two triangles never reach this.
-Example: quads `[0, 1, 2, 3]` and `[1, 0, 2, 4]` on `{0, 1}`, the second holding
-the entry, `ccw` false. They share vertex 2, so the call returns `None` and adds
-the wire edge `{3, 4}`. With `ccw` true, vertex 2 is both `a` and `b`. The
-exists check refuses that, and without it there is no valid result (an edge's
-endpoints are distinct, [`BMESH_API.md`](BMESH_API.md) §3).
+A failed join is found after the new edge exists. The rotation returns `None` and
+leaves `e` and both faces in place, but the new edge stays as a wire edge from `a`
+to `b` carrying `e`'s data. It stays beside an existing diagonal too, if neither
+exists nor splice is set. With splice set and an existing diagonal no edge was
+made, and the diagonal keeps its data. If the pair was opposite-wound, `K` also
+stays reversed with its stored normal unchanged.
+
+Two triangles never reach a failed join. Example: quads `[0, 1, 2, 3]` and
+`[1, 0, 2, 4]` on `{0, 1}`, the second holding the entry, `ccw` false. They share
+vertex 2, so the call returns `None` and adds the wire edge `{3, 4}`. With `ccw`
+true, vertex 2 is both `a` and `b` (*Refusals* above).
+
+*Refused split.* The split can refuse after the join has succeeded, for two reasons:
+
+- `a` and `b` are neighbours on the union. The edge between them is then a side of
+  the union, so exists refuses the rotation before it starts. Only a direct call
+  without exists gets here. Example: `[0, 1, 2, 3]` and `[1, 0, 5, 2, 3, 4]` on
+  `{0, 1}`, for either value of `ccw`.
+- The union has no corner at `a` or at `b`. This happens when the two faces use
+  every edge that they have at that vertex twice, once each or both times on one
+  face. It needs a face that visits a vertex twice, and no check looks for it.
+
+The call returns `None` and nothing is undone. `e` is gone, with every other edge
+and vertex that the join deleted. One face stands in place of the two. It is the
+union as the join left it: wound as `J`, with `J`'s stored normal, layers, and
+flags less selection. It is the mesh's active face if `J` or `K` was. `K`'s flags
+are not put back anywhere, and the last block of the pseudocode does not run.
+Unless splice reused an edge, the new edge stays as a wire edge with `e`'s data.
+
+Example of a missing corner: `[0, 1, 2, 3, 4]` and `[1, 0, 5, 3, 4, 0, 6]` on
+`{0, 1}`, the second holding the entry. They share `{3, 4}` and `{4, 0}` too.
+
+- `ccw` true connects 2 and 5, and the rotation succeeds. It deletes `{0, 1}`,
+  `{3, 4}`, `{4, 0}` and vertex 4, and leaves `[2, 3, 5]` and `[1, 2, 5, 0, 6]`.
+- `ccw` false would connect `a = 6` and `b = 4`. The join deletes the same three
+  edges, and its union `[0, 5, 3, 2, 1, 6]` has no corner at 4. The call leaves
+  that face and the wire edge `{6, 4}`. Vertex 4 stays, because a vertex with an
+  edge outside the two faces is not buried.
+
+The faces need not share a second edge. `[1, 0, 3]` and `[0, 1, 4, 1, 2]` on
+`{0, 1}`, the second holding the entry, `ccw` true, would connect 3 and 4. The
+second face runs out to 4 and back. The join deletes `{1, 4}` with `e`, and its
+union `[0, 3, 1, 2]` has no corner at 4. The call leaves that face and the wire
+edge `{3, 4}`.
+
+Of the operators below only `rotate_edges` can reach a missing corner, at any
+selection size ([`operators/ROTATE_EDGES.md`](operators/ROTATE_EDGES.md) §3.1). The
+others rotate only edges between triangles, which visit each vertex once.
+
+*A face that visits an end of `e` twice.* If every first visit is beside `e`, the
+rules above apply unchanged. The rotation can succeed, as with `[0, 1, 2, 3]` and
+`[1, 0, 4, 3, 0, 5]` on `{0, 1}`, which also lose `{3, 0}`. Its join can fail, as
+with `[0, 1, 2]` and `[1, 0, 3, 4, 0, 5]`, whose union would pass through vertex 0
+twice. Or its split can be refused, as above.
 
 *Marks left by a join.* While the composed join looks for the edges and vertices
 to kill, it marks each one it finds. At an edge with a buried end it marks the

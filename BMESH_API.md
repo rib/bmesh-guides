@@ -488,8 +488,13 @@ fn BM_vert_collapse_faces(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert, t: f32,
 /// the opposite corners of the two faces it joins. `counter_clockwise` chooses
 /// the rotation direction. `checks` is any set of exists, splice, degenerate
 /// and beauty; a shape test runs whatever it holds. The new edge copies `e`'s
-/// customdata and non-select flags. Returns the new edge, or None if a check
-/// refuses or the face join fails. Rules: `RADIAL_EDGE_STRUCTURE.md` §9.
+/// customdata and non-select flags. Returns the edge that now joins the corners:
+/// the new one, or with splice one that was there already. Returns None with the
+/// mesh unchanged if the shape test or a check refuses. Also returns None if the
+/// face join fails, which can leave a new wire edge and a reversed face, and if the
+/// split after the join is refused, which leaves one merged face and no `e`. With
+/// neither exists nor splice, an edge that already joins the corners takes the
+/// faces, and the edge returned has none. Rules: `RADIAL_EDGE_STRUCTURE.md` §9.
 fn BM_edge_rotate(mesh: &mut Mesh, e: Edge, counter_clockwise: bool,
                   checks: RotateFlags) -> Option<Edge>;
 
